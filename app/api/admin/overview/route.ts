@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminRequest } from '../../../../lib/supabaseAdmin'
 
+export const dynamic = 'force-dynamic'
+
 export async function GET(req: Request) {
   try {
     const ctx = await verifyAdminRequest(req)
@@ -12,35 +14,62 @@ export async function GET(req: Request) {
       { data: stores },
       { data: subscriptions },
       { data: payments },
+      { data: plans },
       { count: productsCount },
       { count: salesCount },
       { count: simulationsCount },
+      { data: profiles },
     ] = await Promise.all([
       admin.auth.admin.listUsers(),
       admin.from('stores').select('*').order('created_at', { ascending: false }),
       admin.from('subscriptions').select('*'),
-      admin.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(10),
+      admin.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(20),
+      admin.from('plans').select('*'),
       admin.from('products').select('*', { count: 'exact', head: true }),
       admin.from('sales_history').select('*', { count: 'exact', head: true }),
       admin.from('inventory_simulations').select('*', { count: 'exact', head: true }),
+      admin.from('profiles').select('*'),
     ])
 
     const users = authUsersData?.users || []
-    const activeSubs = (subscriptions || []).filter((s: any) => s.status === 'active')
-    const overdueSubs = (subscriptions || []).filter((s: any) => s.status === 'overdue' || s.status === 'pending')
-    const mrr = activeSubs.reduce((acc: number, s: any) => acc + Number(s.amount || 0), 0)
+    const allStores = stores || []
+    const allSubs = subscriptions || []
+    const allPayments = payments || []
+    const allPlans = plans || []
+    const allProfiles = profiles || []
+
+    // Calcula MRR real considerando assinatura ativa ou valor do plano vinculado
+    let activeSubscriptions = 0
+    let mrr = 0
+    let pastDueCount = 0
+
+    for (const s of allSubs) {
+      if (s.status === 'active') {
+        activeSubscriptions++
+        const matchedPlan = allPlans.find((p: any) => p.id === s.plan_id || p.name === s.plan_name)
+        const val = Number(s.amount || 0) > 0 ? Number(s.amount) : Number(matchedPlan?.price_monthly || 0)
+        mrr += val
+      } else if (s.status === 'past_due' || s.status === 'trialing') {
+        pastDueCount++
+      }
+    }
 
     const enrichedUsers = users.map((u: any) => {
-      const userStore = (stores || []).find((st: any) => st.user_id === u.id)
-      const sub = userStore ? (subscriptions || []).find((sb: any) => sb.store_id === userStore.id) : null
+      const profile = allProfiles.find((p: any) => p.id === u.id)
+      const store =
+        (profile?.store_id ? allStores.find((st: any) => st.id === profile.store_id) : null) ||
+        allStores.find((st: any) => st.user_id === u.id) ||
+        null
+      const sub = store ? allSubs.find((sb: any) => sb.store_id === store.id) : null
       return {
         id: u.id,
         email: u.email,
-        full_name: u.user_metadata?.full_name || u.email?.split('@')[0] || 'Usuário',
+        full_name: profile?.full_name || u.user_metadata?.full_name || u.email?.split('@')[0] || 'Usuário',
+        role: profile?.role || 'admin',
+        status: u.banned_until ? 'blocked' : (profile?.status || 'active'),
         created_at: u.created_at,
         last_sign_in_at: u.last_sign_in_at,
-        banned_until: u.banned_until,
-        store: userStore || null,
+        store,
         subscription: sub || null,
       }
     })
@@ -48,16 +77,16 @@ export async function GET(req: Request) {
     return NextResponse.json({
       kpis: {
         totalUsers: users.length,
-        totalStores: (stores || []).length,
+        totalStores: allStores.length,
+        activeSubscriptions,
         mrr,
-        activeSubscriptions: activeSubs.length,
-        overdueSubscriptions: overdueSubs.length,
-        productsCount: productsCount || 0,
-        salesCount: salesCount || 0,
-        simulationsCount: simulationsCount || 0,
+        pastDueCount,
+        totalProducts: productsCount || 0,
+        totalSales: salesCount || 0,
+        totalSimulations: simulationsCount || 0,
       },
-      users: enrichedUsers,
-      recentPayments: payments || [],
+      recentUsers: enrichedUsers.slice(0, 8),
+      recentPayments: allPayments.slice(0, 8),
     })
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })
