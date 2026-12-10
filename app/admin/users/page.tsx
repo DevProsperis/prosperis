@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { formatCNPJ, formatPhone } from '../../../lib/masks'
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<any[]>([])
@@ -30,8 +31,8 @@ export default function AdminUsersPage() {
     setLoading(true)
     const headers = { 'x-admin-password': getPass() }
     const [uRes, pRes] = await Promise.all([
-      fetch('/api/admin/users', { headers }),
-      fetch('/api/admin/plans', { headers }),
+      fetch(`/api/admin/users?t=${Date.now()}`, { cache: 'no-store', headers }),
+      fetch(`/api/admin/plans?t=${Date.now()}`, { cache: 'no-store', headers }),
     ])
 
     const uJson = await uRes.json()
@@ -270,7 +271,14 @@ export default function AdminUsersPage() {
                 </div>
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">CNPJ</label>
-                  <input type="text" value={form.cnpj} onChange={(e) => setForm({ ...form, cnpj: e.target.value })} className="w-full px-3 py-2.5 rounded-xl border border-gray-300" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="00.000.000/0001-00"
+                    value={form.cnpj}
+                    onChange={(e) => setForm({ ...form, cnpj: formatCNPJ(e.target.value) })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                  />
                 </div>
               </div>
 
@@ -281,7 +289,14 @@ export default function AdminUsersPage() {
                 </div>
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">WhatsApp</label>
-                  <input type="text" value={form.phone_whatsapp} onChange={(e) => setForm({ ...form, phone_whatsapp: e.target.value })} className="w-full px-3 py-2.5 rounded-xl border border-gray-300" />
+                  <input
+                    type="text"
+                    inputMode="tel"
+                    placeholder="(51) 99999-9999"
+                    value={form.phone_whatsapp}
+                    onChange={(e) => setForm({ ...form, phone_whatsapp: formatPhone(e.target.value) })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                  />
                 </div>
               </div>
 

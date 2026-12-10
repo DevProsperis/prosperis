@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminRequest } from '../../../../../lib/supabaseAdmin'
+import { buildYearScheduleForUser } from '../../../../../lib/billing'
+
+export const dynamic = 'force-dynamic'
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -15,7 +18,23 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
     const u = authData.user
     const { data: profile } = await admin.from('profiles').select('*').eq('id', userId).maybeSingle()
-    const { data: store } = await admin.from('stores').select('*').eq('user_id', userId).maybeSingle()
+
+    let store = null
+    if (profile?.store_id) {
+      const { data: storeById } = await admin.from('stores').select('*').eq('id', profile.store_id).maybeSingle()
+      store = storeById
+    }
+    if (!store) {
+      const { data: storeByUser } = await admin
+        .from('stores')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      store = storeByUser
+    }
+
     const { data: plans } = await admin.from('plans').select('*').order('price_monthly', { ascending: true })
 
     let subscription = null
@@ -83,7 +102,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     const userId = params.id
     const body = await req.json()
 
-    // 1. Redefinição de Senha Direta
     if (body.action === 'reset_password') {
       if (!body.new_password || body.new_password.length < 6) {
         return NextResponse.json({ error: 'A nova senha deve ter pelo menos 6 caracteres.' }, { status: 400 })
@@ -93,7 +111,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true, message: 'Senha atualizada com sucesso.' })
     }
 
-    // 2. Enviar Link de Recuperação de Senha por E-mail
     if (body.action === 'send_reset_email') {
       const { data: uData } = await admin.auth.admin.getUserById(userId)
       if (!uData?.user?.email) return NextResponse.json({ error: 'E-mail não encontrado.' }, { status: 400 })
@@ -102,7 +119,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true, message: `Link enviado para ${uData.user.email}.` })
     }
 
-    // 3. Atualizar Todos os Dados do Cliente e Estabelecimento
     if (body.action === 'update_profile') {
       const { email, full_name, cpf, phone, notes, role, status, store } = body
 
@@ -113,13 +129,23 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       const { error: authErr } = await admin.auth.admin.updateUserById(userId, authUpdates)
       if (authErr) return NextResponse.json({ error: authErr.message }, { status: 400 })
 
-      let storeId = store?.id || null
+      const { data: currentProfile } = await admin.from('profiles').select('store_id').eq('id', userId).maybeSingle()
+      const { data: existingStore } = await admin
+        .from('stores')
+        .select('id')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
 
-      if (store && store.name) {
+      let storeId = store?.id || currentProfile?.store_id || existingStore?.id || null
+
+      if (store && (store.name || storeId)) {
+        const cleanCnpj = (store.cnpj || '').trim() || `ISENTO-${userId.slice(0, 8)}`
         const storePayload = {
           user_id: userId,
-          name: store.name,
-          cnpj: store.cnpj || '',
+          name: store.name || 'Loja Sem Nome',
+          cnpj: cleanCnpj,
           phone_whatsapp: store.phone_whatsapp || '',
           zip_code: store.zip_code || '',
           street: store.street || '',
@@ -131,16 +157,26 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           notes: store.notes || '',
         }
 
-        if (store.id) {
-          const { error: stErr } = await admin.from('stores').update(storePayload).eq('id', store.id)
-          if (stErr) return NextResponse.json({ error: stErr.message }, { status: 400 })
+        if (storeId) {
+          const { error: stErr } = await admin.from('stores').update(storePayload).eq('id', storeId)
+          if (stErr) {
+            const msg = stErr.message.includes('stores_cnpj_key')
+              ? 'Este CNPJ já está cadastrado em outra loja. Informe um CNPJ diferente.'
+              : stErr.message
+            return NextResponse.json({ error: msg }, { status: 400 })
+          }
         } else {
           const { data: createdStore, error: stErr } = await admin
             .from('stores')
             .insert([storePayload])
             .select()
             .single()
-          if (stErr) return NextResponse.json({ error: stErr.message }, { status: 400 })
+          if (stErr) {
+            const msg = stErr.message.includes('stores_cnpj_key')
+              ? 'Este CNPJ já está cadastrado em outra loja. Informe um CNPJ diferente.'
+              : stErr.message
+            return NextResponse.json({ error: msg }, { status: 400 })
+          }
           storeId = createdStore?.id || null
         }
       }
@@ -160,10 +196,9 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       ])
       if (profErr) return NextResponse.json({ error: profErr.message }, { status: 400 })
 
-      return NextResponse.json({ success: true })
+      return NextResponse.json({ success: true, store_id: storeId })
     }
 
-    // 4. Atualizar Configuração da Assinatura / Plano
     if (body.action === 'update_subscription') {
       const { store_id, plan_id, plan_name, amount, status, payment_method, due_day } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
@@ -190,10 +225,25 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true })
     }
 
-    // 5. Gerar Carnê Anual (12 Meses) ou Mês Avulso (Estilo MK-AUTH)
+    // Gerar Carnê a partir do mês de criação do usuário (7 dias grátis + 1ª proporcional)
     if (body.action === 'generate_carne') {
       const { store_id, year, plan_name, amount, due_day, payment_method, single_month } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
+
+      const { data: authData } = await admin.auth.admin.getUserById(userId)
+      const createdAtIso = authData?.user?.created_at || null
+
+      const schedule = buildYearScheduleForUser({
+        createdAtIso,
+        targetYear: Number(year),
+        monthlyPrice: Number(amount || 0),
+        dueDay: Number(due_day || 10),
+        singleMonth: single_month ? Number(single_month) : null,
+      })
+
+      if (schedule.error) {
+        return NextResponse.json({ error: schedule.error }, { status: 400 })
+      }
 
       const { data: sub } = await admin.from('subscriptions').select('id').eq('store_id', store_id).maybeSingle()
       const { data: existingTxs } = await admin
@@ -203,28 +253,21 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         .like('reference_month', `${year}-%`)
 
       const existingSet = new Set((existingTxs || []).map((t: any) => t.reference_month))
-      const monthsToGenerate = single_month ? [Number(single_month)] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-      const safeDay = Math.min(28, Math.max(1, Number(due_day || 10)))
 
-      const toInsert: any[] = []
-      for (const m of monthsToGenerate) {
-        const mm = String(m).padStart(2, '0')
-        const refMonth = `${year}-${mm}`
-        if (!existingSet.has(refMonth)) {
-          const dd = String(safeDay).padStart(2, '0')
-          toInsert.push({
-            store_id,
-            subscription_id: sub?.id || null,
-            reference_month: refMonth,
-            due_date: `${year}-${mm}-${dd}`,
-            plan_name: plan_name || 'Starter',
-            amount: Number(amount || 0),
-            status: 'open',
-            payment_method: payment_method || 'Pix',
-            paid_at: null,
-          })
-        }
-      }
+      const toInsert = schedule.items
+        .filter((item) => !existingSet.has(item.reference_month))
+        .map((item) => ({
+          store_id,
+          subscription_id: sub?.id || null,
+          reference_month: item.reference_month,
+          due_date: item.due_date,
+          plan_name: plan_name || 'Starter',
+          amount: item.amount,
+          status: item.status,
+          payment_method: payment_method || 'Pix',
+          paid_at: null,
+          notes: item.notes,
+        }))
 
       if (toInsert.length > 0) {
         const { error } = await admin.from('payment_transactions').insert(toInsert)
@@ -234,7 +277,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true, created: toInsert.length })
     }
 
-    // 6. Dar Baixa / Estornar / Isentar Mensalidade Específica
     if (body.action === 'set_month_status') {
       const { store_id, invoice_id, reference_month, due_date, plan_name, amount, status, payment_method, paid_at, notes } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
@@ -259,7 +301,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         if (error) return NextResponse.json({ error: error.message }, { status: 400 })
       }
 
-      // Se deu baixa como pago, garante assinatura ativa
       if (status === 'paid') {
         await admin.from('subscriptions').upsert(
           [

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
+import { getTrialSummary } from '../../../../../lib/billing'
 
 const MONTHS = [
   { num: 1, short: 'JAN', name: 'Janeiro' },
@@ -35,7 +36,6 @@ export default function UserFinanceiroPage() {
     payment_method: 'Pix',
   })
 
-  // Modal de Baixa / Edição da Mensalidade
   const [modalMonth, setModalMonth] = useState<any>(null)
   const [baixaForm, setBaixaForm] = useState({
     amount: 0,
@@ -48,7 +48,8 @@ export default function UserFinanceiroPage() {
 
   const loadData = async () => {
     setLoading(true)
-    const res = await fetch(`/api/admin/users/${userId}`, {
+    const res = await fetch(`/api/admin/users/${userId}?t=${Date.now()}`, {
+      cache: 'no-store',
       headers: { 'x-admin-password': getPass() },
     })
     const json = await res.json()
@@ -142,33 +143,43 @@ export default function UserFinanceiroPage() {
       if (!singleMonth) {
         alert(
           json.created > 0
-            ? `${json.created} mensalidades geradas para ${selectedYear}!`
-            : `Todos os 12 meses de ${selectedYear} já possuem título gerado.`
+            ? `${json.created} mensalidade(s) gerada(s) para ${selectedYear} a partir do cadastro (com 7 dias grátis e 1ª proporcional)!`
+            : `Todas as mensalidades elegíveis de ${selectedYear} já foram geradas.`
         )
       }
       await loadData()
     } else {
-      alert(`Erro: ${json.error}`)
+      alert(`Aviso: ${json.error}`)
     }
     setSaving(false)
   }
+
+  const trialSummary = getTrialSummary(data?.user?.created_at, subForm.amount)
 
   const openBaixaModal = (monthObj: any, invoice: any) => {
     const mm = String(monthObj.num).padStart(2, '0')
     const dd = String(Math.min(28, Math.max(1, subForm.due_day))).padStart(2, '0')
     const refMonth = `${selectedYear}-${mm}`
 
+    const isFirstBillable = refMonth === trialSummary.billingStartYearMonth
+    const defaultAmount = invoice?.amount ?? (isFirstBillable ? trialSummary.proRataAmount : subForm.amount)
+    const defaultNote =
+      invoice?.notes ??
+      (isFirstBillable
+        ? `1ª mensalidade proporcional (${trialSummary.billableDays}/${trialSummary.daysInBillingMonth} dias após 7 dias grátis)`
+        : '')
+
     setModalMonth({
       ...monthObj,
       refMonth,
-      dueDate: invoice?.due_date || `${refMonth}-${dd}`,
+      dueDate: invoice?.due_date || (isFirstBillable && `${refMonth}-${dd}` < trialSummary.billingStartDateStr ? trialSummary.billingStartDateStr : `${refMonth}-${dd}`),
       invoice,
     })
     setBaixaForm({
-      amount: Number(invoice?.amount ?? subForm.amount),
+      amount: Number(defaultAmount),
       payment_method: invoice?.payment_method || subForm.payment_method || 'Pix',
       paid_date: new Date().toISOString().split('T')[0],
-      notes: invoice?.notes || '',
+      notes: defaultNote,
     })
   }
 
@@ -234,6 +245,7 @@ export default function UserFinanceiroPage() {
         amount: Number(invoice?.amount ?? subForm.amount),
         status: newStatus,
         payment_method: invoice?.payment_method || subForm.payment_method,
+        notes: invoice?.notes || '',
       }),
     })
 
@@ -247,7 +259,6 @@ export default function UserFinanceiroPage() {
   const yearPayments = allPayments.filter((p) => p.reference_month?.startsWith(`${selectedYear}-`))
   const todayStr = new Date().toISOString().split('T')[0]
 
-  // Cálculos do ano selecionado
   let totalPaidYear = 0
   let totalOpenYear = 0
   let totalOverdueYear = 0
@@ -256,8 +267,11 @@ export default function UserFinanceiroPage() {
     const mm = String(m.num).padStart(2, '0')
     const refMonth = `${selectedYear}-${mm}`
     const inv = yearPayments.find((p) => p.reference_month === refMonth)
+    const isBeforeCreation = refMonth < trialSummary.createdYearMonth
+    const isFirstBillable = refMonth === trialSummary.billingStartYearMonth
+    const isPureTrialMonth = refMonth === trialSummary.createdYearMonth && refMonth < trialSummary.billingStartYearMonth
 
-    let computedStatus: 'paid' | 'overdue' | 'open' | 'waived' | 'unbilled' = 'unbilled'
+    let computedStatus: 'paid' | 'overdue' | 'open' | 'waived' | 'unbilled' | 'pre_signup' = 'unbilled'
     if (inv) {
       if (inv.status === 'paid') {
         computedStatus = 'paid'
@@ -271,20 +285,66 @@ export default function UserFinanceiroPage() {
         computedStatus = 'open'
         totalOpenYear += Number(inv.amount || 0)
       }
+    } else if (isBeforeCreation) {
+      computedStatus = 'pre_signup'
     }
 
-    return { ...m, refMonth, inv, computedStatus }
+    const expectedAmount = inv
+      ? Number(inv.amount)
+      : isPureTrialMonth
+      ? 0
+      : isFirstBillable
+      ? trialSummary.proRataAmount
+      : Number(subForm.amount)
+
+    return {
+      ...m,
+      refMonth,
+      inv,
+      computedStatus,
+      isFirstBillable,
+      isPureTrialMonth,
+      expectedAmount,
+    }
   })
 
   return (
     <div className="space-y-6">
+      {/* Faixa Informativa: Regra de 7 Dias Grátis e 1ª Proporcional */}
+      <div className="bg-blue-950 text-white rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
+            Regra de Faturamento Ativa • 7 Dias Grátis + 1ª Proporcional
+          </div>
+          <p className="text-xs text-blue-50">
+            Usuário cadastrado em{' '}
+            <span className="font-bold text-white">
+              {trialSummary.createdDateStr.split('-').reverse().join('/')}
+            </span>
+            . Período gratuito de 7 dias até{' '}
+            <span className="font-bold text-white">
+              {trialSummary.billingStartDateStr.split('-').reverse().join('/')}
+            </span>
+            .
+          </p>
+        </div>
+        <div className="bg-white/10 rounded-xl px-4 py-2.5 text-xs">
+          <span className="text-blue-200 block text-[11px]">
+            1ª Mensalidade ({trialSummary.billingStartYearMonth.split('-').reverse().join('/')} • {trialSummary.billableDays}/{trialSummary.daysInBillingMonth} dias):
+          </span>
+          <span className="font-extrabold text-emerald-300 text-sm">
+            R$ {trialSummary.proRataAmount.toFixed(2)}
+          </span>
+        </div>
+      </div>
+
       {/* Barra de Resumo Financeiro do Ano */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
           <p className="text-[11px] font-bold uppercase text-gray-400">Recebido em {selectedYear}</p>
           <p className="text-2xl font-extrabold text-emerald-700 mt-1">R$ {totalPaidYear.toFixed(2)}</p>
           <p className="text-[11px] text-emerald-600 mt-0.5">
-            {monthCards.filter((c) => c.computedStatus === 'paid').length} de 12 meses pagos
+            {monthCards.filter((c) => c.computedStatus === 'paid').length} mês(es) pago(s)
           </p>
         </div>
 
@@ -303,7 +363,7 @@ export default function UserFinanceiroPage() {
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
-          <p className="text-[11px] font-bold uppercase text-gray-400">Plano & Vencimento</p>
+          <p className="text-[11px] font-bold uppercase text-gray-400">Plano Integral & Vencimento</p>
           <p className="text-lg font-extrabold text-gray-900 mt-1">
             {subForm.plan_name} • R$ {Number(subForm.amount).toFixed(2)}
           </p>
@@ -317,12 +377,11 @@ export default function UserFinanceiroPage() {
           <div>
             <h2 className="text-base font-extrabold text-gray-900">Controle de Mensalidades (Carnê Anual)</h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Acompanhe mês a mês o status de pagamento, dê baixa manual ou gere as parcelas do ano.
+              Geração automática a partir do mês de criação do usuário ({trialSummary.createdYearMonth.split('-').reverse().join('/')}).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Seletor de Ano */}
             <div className="inline-flex items-center bg-gray-100 rounded-xl p-1">
               <button
                 type="button"
@@ -349,12 +408,12 @@ export default function UserFinanceiroPage() {
               onClick={() => handleGenerateCarne()}
               className="bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2 px-4 rounded-xl text-xs shadow-sm cursor-pointer"
             >
-              Gerar Carnê {selectedYear} (12 Meses)
+              Gerar Carnê {selectedYear}
             </button>
           </div>
         </div>
 
-        {/* Legenda Rápida */}
+        {/* Legenda */}
         <div className="flex flex-wrap gap-4 text-[11px] font-semibold text-gray-600 mb-5">
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-sm bg-emerald-600 inline-block" /> Pago
@@ -366,7 +425,10 @@ export default function UserFinanceiroPage() {
             <span className="w-3 h-3 rounded-sm bg-red-600 inline-block" /> Vencido
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-gray-300 inline-block" /> Isento / Não Gerado
+            <span className="w-3 h-3 rounded-sm bg-gray-500 inline-block" /> Teste Grátis / Isento
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-sm bg-gray-200 inline-block" /> Não Gerado / Pré-Cadastro
           </span>
         </div>
 
@@ -377,16 +439,18 @@ export default function UserFinanceiroPage() {
               paid: 'bg-emerald-600 text-white',
               overdue: 'bg-red-600 text-white',
               open: 'bg-blue-900 text-white',
-              waived: 'bg-gray-500 text-white',
+              waived: 'bg-gray-600 text-white',
               unbilled: 'bg-gray-200 text-gray-700',
+              pre_signup: 'bg-gray-100 text-gray-400',
             }
 
             const statusLabels: Record<string, string> = {
               paid: 'PAGO',
               overdue: 'VENCIDO',
               open: 'EM ABERTO',
-              waived: 'ISENTO',
+              waived: m.isPureTrialMonth ? '7 DIAS GRÁTIS' : 'ISENTO',
               unbilled: 'NÃO GERADO',
+              pre_signup: 'PRÉ-CADASTRO',
             }
 
             const cardBorder: Record<string, string> = {
@@ -395,6 +459,7 @@ export default function UserFinanceiroPage() {
               open: 'border-blue-200 bg-white',
               waived: 'border-gray-200 bg-gray-50',
               unbilled: 'border-dashed border-gray-300 bg-gray-50/50',
+              pre_signup: 'border-gray-100 bg-gray-50/30 opacity-60',
             }
 
             return (
@@ -403,7 +468,6 @@ export default function UserFinanceiroPage() {
                 className={`rounded-2xl border overflow-hidden flex flex-col justify-between transition-all ${cardBorder[m.computedStatus]}`}
               >
                 <div>
-                  {/* Topo estilo carnê MK-AUTH */}
                   <div className={`px-4 py-2 flex justify-between items-center ${headerStyles[m.computedStatus]}`}>
                     <span className="font-extrabold text-xs tracking-wide">
                       {m.short} / {selectedYear}
@@ -413,89 +477,110 @@ export default function UserFinanceiroPage() {
                     </span>
                   </div>
 
-                  {/* Corpo do Mês */}
                   <div className="p-4 space-y-1.5 text-xs">
-                    <div className="font-bold text-gray-900 text-sm">
-                      R$ {Number(m.inv?.amount ?? subForm.amount).toFixed(2)}
-                    </div>
-
-                    {m.inv ? (
+                    {m.computedStatus === 'pre_signup' ? (
+                      <div className="text-[11px] text-gray-400 py-2">
+                        Cliente ainda não era cadastrado neste mês.
+                      </div>
+                    ) : (
                       <>
-                        <div className="text-[11px] text-gray-500">
-                          Vencimento:{' '}
-                          <span className="font-semibold text-gray-700">
-                            {m.inv.due_date
-                              ? m.inv.due_date.split('-').reverse().join('/')
-                              : `${String(subForm.due_day).padStart(2, '0')}/${String(m.num).padStart(2, '0')}/${selectedYear}`}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-gray-900 text-sm">
+                            R$ {m.expectedAmount.toFixed(2)}
                           </span>
+                          {m.isFirstBillable && (
+                            <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-md">
+                              Proporcional ({trialSummary.billableDays}/{trialSummary.daysInBillingMonth}d)
+                            </span>
+                          )}
                         </div>
-                        {m.computedStatus === 'paid' && (
-                          <div className="text-[11px] text-emerald-700 font-semibold pt-1">
-                            Pago em {m.inv.paid_at ? new Date(m.inv.paid_at).toLocaleDateString() : '-'} ({m.inv.payment_method})
+
+                        {m.inv ? (
+                          <>
+                            <div className="text-[11px] text-gray-500">
+                              Vencimento:{' '}
+                              <span className="font-semibold text-gray-700">
+                                {m.inv.due_date
+                                  ? m.inv.due_date.split('-').reverse().join('/')
+                                  : `${String(subForm.due_day).padStart(2, '0')}/${String(m.num).padStart(2, '0')}/${selectedYear}`}
+                              </span>
+                            </div>
+                            {m.inv.notes && (
+                              <div className="text-[10px] text-gray-500 italic">{m.inv.notes}</div>
+                            )}
+                            {m.computedStatus === 'paid' && (
+                              <div className="text-[11px] text-emerald-700 font-semibold pt-1">
+                                Pago em {m.inv.paid_at ? new Date(m.inv.paid_at).toLocaleDateString() : '-'} ({m.inv.payment_method})
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className="text-[11px] text-gray-400">
+                            {m.isPureTrialMonth
+                              ? 'Coberto pelos 7 dias de teste grátis'
+                              : `Vencimento previsto: dia ${String(subForm.due_day).padStart(2, '0')}/${String(m.num).padStart(2, '0')}`}
                           </div>
                         )}
                       </>
-                    ) : (
-                      <div className="text-[11px] text-gray-400">
-                        Vencimento previsto: dia {String(subForm.due_day).padStart(2, '0')}/{String(m.num).padStart(2, '0')}
-                      </div>
                     )}
                   </div>
                 </div>
 
                 {/* Ações Rápidas do Mês */}
-                <div className="px-4 py-2.5 bg-white/80 border-t border-gray-100 flex items-center justify-between gap-2">
-                  {m.computedStatus === 'paid' ? (
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => handleChangeInvoiceStatus(m, m.inv, 'open')}
-                      className="w-full py-1.5 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-[11px] cursor-pointer"
-                    >
-                      Estornar Pagamento
-                    </button>
-                  ) : m.computedStatus === 'unbilled' ? (
-                    <>
+                {m.computedStatus !== 'pre_signup' && (
+                  <div className="px-4 py-2.5 bg-white/80 border-t border-gray-100 flex items-center justify-between gap-2">
+                    {m.computedStatus === 'paid' ? (
                       <button
                         type="button"
                         disabled={saving}
-                        onClick={() => openBaixaModal(m, null)}
-                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] cursor-pointer"
+                        onClick={() => handleChangeInvoiceStatus(m, m.inv, 'open')}
+                        className="w-full py-1.5 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-[11px] cursor-pointer"
                       >
-                        Baixar Pago
+                        Estornar Pagamento
                       </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => handleGenerateCarne(m.num)}
-                        className="py-1.5 px-2.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-[11px] cursor-pointer"
-                      >
-                        Gerar
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => openBaixaModal(m, m.inv)}
-                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] cursor-pointer"
-                      >
-                        Dar Baixa
-                      </button>
-                      {m.computedStatus !== 'waived' && (
+                    ) : m.computedStatus === 'unbilled' ? (
+                      <>
                         <button
                           type="button"
                           disabled={saving}
-                          onClick={() => handleChangeInvoiceStatus(m, m.inv, 'waived')}
-                          className="py-1.5 px-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 font-semibold text-[11px] cursor-pointer"
+                          onClick={() => openBaixaModal(m, null)}
+                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] cursor-pointer"
                         >
-                          Isentar
+                          Baixar Pago
                         </button>
-                      )}
-                    </>
-                  )}
-                </div>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleGenerateCarne(m.num)}
+                          className="py-1.5 px-2.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-[11px] cursor-pointer"
+                        >
+                          Gerar
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => openBaixaModal(m, m.inv)}
+                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] cursor-pointer"
+                        >
+                          Dar Baixa
+                        </button>
+                        {m.computedStatus !== 'waived' && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleChangeInvoiceStatus(m, m.inv, 'waived')}
+                            className="py-1.5 px-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 font-semibold text-[11px] cursor-pointer"
+                          >
+                            Isentar
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )
           })}
@@ -523,7 +608,7 @@ export default function UserFinanceiroPage() {
           </div>
 
           <div>
-            <label className="font-bold text-gray-700 block mb-1">Valor Mensal (R$)</label>
+            <label className="font-bold text-gray-700 block mb-1">Valor Mensal Integral (R$)</label>
             <input
               type="number"
               step="0.01"

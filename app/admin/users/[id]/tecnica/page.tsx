@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
+import { formatCPF, formatCNPJ, formatPhone, formatCEP } from '../../../../../lib/masks'
 
 export default function UserTecnicaPage() {
   const params = useParams()
@@ -9,6 +10,9 @@ export default function UserTecnicaPage() {
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [cepLoading, setCepLoading] = useState(false)
+  const [cepMessage, setCepMessage] = useState('')
+  const numberInputRef = useRef<HTMLInputElement>(null)
 
   const [profileForm, setProfileForm] = useState({
     full_name: '',
@@ -41,7 +45,8 @@ export default function UserTecnicaPage() {
 
   const load = async () => {
     setLoading(true)
-    const res = await fetch(`/api/admin/users/${userId}`, {
+    const res = await fetch(`/api/admin/users/${userId}?t=${Date.now()}`, {
+      cache: 'no-store',
       headers: { 'x-admin-password': getPass() },
     })
     const json = await res.json()
@@ -49,9 +54,9 @@ export default function UserTecnicaPage() {
       setData(json)
       setProfileForm({
         full_name: json.user.full_name || '',
-        cpf: json.user.cpf || '',
+        cpf: formatCPF(json.user.cpf || ''),
         email: json.user.email || '',
-        phone: json.user.phone || '',
+        phone: formatPhone(json.user.phone || ''),
         notes: json.user.notes || '',
         role: json.user.role || 'admin',
         status: json.user.status || 'active',
@@ -59,14 +64,14 @@ export default function UserTecnicaPage() {
       setStoreForm({
         id: json.store?.id || '',
         name: json.store?.name || '',
-        cnpj: json.store?.cnpj || '',
-        phone_whatsapp: json.store?.phone_whatsapp || '',
-        zip_code: json.store?.zip_code || '',
+        cnpj: formatCNPJ(json.store?.cnpj || ''),
+        phone_whatsapp: formatPhone(json.store?.phone_whatsapp || ''),
+        zip_code: formatCEP(json.store?.zip_code || ''),
         street: json.store?.street || '',
         street_number: json.store?.street_number || '',
         neighborhood: json.store?.neighborhood || '',
         city: json.store?.city || '',
-        state_uf: json.store?.state_uf || '',
+        state_uf: (json.store?.state_uf || '').toUpperCase(),
         due_day: Number(json.store?.due_day || 10),
         notes: json.store?.notes || '',
       })
@@ -77,6 +82,45 @@ export default function UserTecnicaPage() {
   useEffect(() => {
     load()
   }, [userId])
+
+  const fetchAddressByCep = async (digits: string) => {
+    setCepLoading(true)
+    setCepMessage('')
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`)
+      const addr = await res.json()
+      if (addr.erro) {
+        setCepMessage('CEP não encontrado.')
+      } else {
+        setStoreForm((prev) => ({
+          ...prev,
+          street: addr.logradouro || prev.street,
+          neighborhood: addr.bairro || prev.neighborhood,
+          city: addr.localidade || prev.city,
+          state_uf: (addr.uf || prev.state_uf).toUpperCase(),
+        }))
+        setCepMessage('Endereço preenchido automaticamente.')
+        setTimeout(() => {
+          numberInputRef.current?.focus()
+        }, 50)
+      }
+    } catch {
+      setCepMessage('Não foi possível consultar o CEP agora.')
+    } finally {
+      setCepLoading(false)
+    }
+  }
+
+  const handleCepChange = (raw: string) => {
+    const formatted = formatCEP(raw)
+    setStoreForm((prev) => ({ ...prev, zip_code: formatted }))
+    const digits = raw.replace(/\D/g, '')
+    if (digits.length === 8) {
+      fetchAddressByCep(digits)
+    } else {
+      setCepMessage('')
+    }
+  }
 
   const handleSaveTechnical = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -96,8 +140,9 @@ export default function UserTecnicaPage() {
     })
 
     const json = await res.json()
-    if (!res.ok) alert(`Erro: ${json.error}`)
-    else {
+    if (!res.ok) {
+      alert(`Erro: ${json.error}`)
+    } else {
       alert('Todos os dados do cliente e do estabelecimento foram salvos!')
       await load()
     }
@@ -182,8 +227,9 @@ export default function UserTecnicaPage() {
               <label className="font-bold text-gray-700 block mb-1">CPF</label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={profileForm.cpf}
-                onChange={(e) => setProfileForm({ ...profileForm, cpf: e.target.value })}
+                onChange={(e) => setProfileForm({ ...profileForm, cpf: formatCPF(e.target.value) })}
                 placeholder="000.000.000-00"
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
               />
@@ -192,8 +238,9 @@ export default function UserTecnicaPage() {
               <label className="font-bold text-gray-700 block mb-1">Telefone / Celular Pessoal</label>
               <input
                 type="text"
+                inputMode="tel"
                 value={profileForm.phone}
-                onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                onChange={(e) => setProfileForm({ ...profileForm, phone: formatPhone(e.target.value) })}
                 placeholder="(51) 99999-9999"
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
               />
@@ -239,9 +286,13 @@ export default function UserTecnicaPage() {
 
         {/* Bloco 2: Dados da Empresa e Endereço Completo */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex flex-wrap justify-between items-center gap-2">
             <h2 className="text-base font-bold text-gray-900">2. Dados do Estabelecimento e Endereço Completo</h2>
-            {!storeForm.id && (
+            {storeForm.id ? (
+              <span className="text-[11px] bg-emerald-50 text-emerald-800 px-2.5 py-1 rounded-lg font-semibold">
+                Loja vinculada ativa
+              </span>
+            ) : (
               <span className="text-[11px] bg-amber-50 text-amber-800 px-2.5 py-1 rounded-lg font-semibold">
                 Preencha o nome abaixo para criar e vincular a loja ao cliente
               </span>
@@ -263,8 +314,9 @@ export default function UserTecnicaPage() {
               <label className="font-bold text-gray-700 block mb-1">CNPJ</label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={storeForm.cnpj}
-                onChange={(e) => setStoreForm({ ...storeForm, cnpj: e.target.value })}
+                onChange={(e) => setStoreForm({ ...storeForm, cnpj: formatCNPJ(e.target.value) })}
                 placeholder="00.000.000/0001-00"
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
               />
@@ -273,9 +325,10 @@ export default function UserTecnicaPage() {
               <label className="font-bold text-gray-700 block mb-1">WhatsApp Bot IA</label>
               <input
                 type="text"
+                inputMode="tel"
                 value={storeForm.phone_whatsapp}
-                onChange={(e) => setStoreForm({ ...storeForm, phone_whatsapp: e.target.value })}
-                placeholder="5551999999999"
+                onChange={(e) => setStoreForm({ ...storeForm, phone_whatsapp: formatPhone(e.target.value) })}
+                placeholder="(51) 99999-9999"
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
               />
             </div>
@@ -283,14 +336,22 @@ export default function UserTecnicaPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
             <div>
-              <label className="font-bold text-gray-700 block mb-1">CEP</label>
+              <label className="font-bold text-gray-700 block mb-1">
+                CEP {cepLoading && <span className="text-emerald-700 font-normal">(buscando...)</span>}
+              </label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={storeForm.zip_code}
-                onChange={(e) => setStoreForm({ ...storeForm, zip_code: e.target.value })}
-                placeholder="96500-000"
+                onChange={(e) => handleCepChange(e.target.value)}
+                placeholder="00000-000"
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
               />
+              {cepMessage && (
+                <span className={`text-[10px] mt-1 block ${cepMessage.includes('não') ? 'text-red-600' : 'text-emerald-700'}`}>
+                  {cepMessage}
+                </span>
+              )}
             </div>
             <div className="md:col-span-3">
               <label className="font-bold text-gray-700 block mb-1">Rua / Logradouro</label>
@@ -305,6 +366,7 @@ export default function UserTecnicaPage() {
             <div>
               <label className="font-bold text-gray-700 block mb-1">Número</label>
               <input
+                ref={numberInputRef}
                 type="text"
                 value={storeForm.street_number}
                 onChange={(e) => setStoreForm({ ...storeForm, street_number: e.target.value })}
@@ -341,7 +403,7 @@ export default function UserTecnicaPage() {
                 type="text"
                 maxLength={2}
                 value={storeForm.state_uf}
-                onChange={(e) => setStoreForm({ ...storeForm, state_uf: e.target.value.toUpperCase() })}
+                onChange={(e) => setStoreForm({ ...storeForm, state_uf: e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase() })}
                 placeholder="RS"
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
               />

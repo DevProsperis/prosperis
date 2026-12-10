@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminRequest } from '../../../../lib/supabaseAdmin'
+import { buildYearScheduleForUser, getBrazilDateParts } from '../../../../lib/billing'
+
+export const dynamic = 'force-dynamic'
 
 export async function GET(req: Request) {
   try {
@@ -16,7 +19,7 @@ export async function GET(req: Request) {
       { data: simulations },
     ] = await Promise.all([
       admin.auth.admin.listUsers(),
-      admin.from('stores').select('*'),
+      admin.from('stores').select('*').order('created_at', { ascending: false }),
       admin.from('subscriptions').select('*'),
       admin.from('profiles').select('*'),
       admin.from('products').select('id, store_id'),
@@ -24,9 +27,12 @@ export async function GET(req: Request) {
     ])
 
     const users = (authUsersData?.users || []).map((u: any) => {
-      const store = (stores || []).find((s: any) => s.user_id === u.id)
-      const sub = store ? (subscriptions || []).find((sb: any) => sb.store_id === store.id) : null
       const profile = (profiles || []).find((p: any) => p.id === u.id)
+      const store =
+        (profile?.store_id ? (stores || []).find((s: any) => s.id === profile.store_id) : null) ||
+        (stores || []).find((s: any) => s.user_id === u.id) ||
+        null
+      const sub = store ? (subscriptions || []).find((sb: any) => sb.store_id === store.id) : null
       const prodCount = store ? (products || []).filter((p: any) => p.store_id === store.id).length : 0
       const simCount = store ? (simulations || []).filter((s: any) => s.store_id === store.id).length : 0
 
@@ -38,7 +44,7 @@ export async function GET(req: Request) {
         status: u.banned_until ? 'blocked' : (profile?.status || 'active'),
         created_at: u.created_at,
         last_sign_in_at: u.last_sign_in_at,
-        store: store || null,
+        store,
         subscription: sub || null,
         usage: { products: prodCount, simulations: simCount },
       }
@@ -63,7 +69,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'E-mail e senha são obrigatórios.' }, { status: 400 })
     }
 
-    // 1. Criar usuário no Supabase Auth
     const { data: createdUser, error: authErr } = await admin.auth.admin.createUser({
       email,
       password,
@@ -76,28 +81,35 @@ export async function POST(req: Request) {
     }
 
     const userId = createdUser.user.id
+    const userCreatedAt = createdUser.user.created_at
     let storeId = null
 
-    // 2. Criar Loja se informada
     if (store_name) {
+      const cleanCnpj = (cnpj || '').trim() || `ISENTO-${userId.slice(0, 8)}`
       const { data: newStore, error: storeErr } = await admin
         .from('stores')
         .insert([{
           user_id: userId,
           name: store_name,
-          cnpj: cnpj || `00.000.000/0001-${Math.floor(10 + Math.random() * 89)}`,
-          city: city || 'Não informada',
+          cnpj: cleanCnpj,
+          city: city || '',
           phone_whatsapp: phone_whatsapp || '',
+          due_day: 10,
         }])
         .select()
         .single()
 
-      if (!storeErr && newStore) {
-        storeId = newStore.id
+      if (storeErr) {
+        return NextResponse.json({
+          error: storeErr.message.includes('stores_cnpj_key')
+            ? 'Usuário criado, mas este CNPJ já está em uso por outra loja.'
+            : storeErr.message,
+        }, { status: 400 })
       }
+
+      if (newStore) storeId = newStore.id
     }
 
-    // 3. Criar Profile
     await admin.from('profiles').upsert([{
       id: userId,
       store_id: storeId,
@@ -107,22 +119,57 @@ export async function POST(req: Request) {
       status: 'active',
     }])
 
-    // 4. Vincular Plano / Assinatura se houver loja
     if (storeId) {
       let selectedPlan: any = null
       if (plan_id) {
         const { data: p } = await admin.from('plans').select('*').eq('id', plan_id).maybeSingle()
         selectedPlan = p
+      } else {
+        const { data: defaultPlan } = await admin.from('plans').select('*').order('price_monthly', { ascending: true }).limit(1).maybeSingle()
+        selectedPlan = defaultPlan
       }
 
-      await admin.from('subscriptions').insert([{
-        store_id: storeId,
-        plan_id: selectedPlan?.id || null,
-        plan_name: selectedPlan?.name || 'Starter',
-        amount: selectedPlan?.price_monthly || 0,
-        status: 'active',
-        payment_method: 'Pix',
-      }])
+      const planName = selectedPlan?.name || 'Starter'
+      const monthlyPrice = Number(selectedPlan?.price_monthly || 97)
+
+      const { data: createdSub } = await admin
+        .from('subscriptions')
+        .insert([{
+          store_id: storeId,
+          plan_id: selectedPlan?.id || null,
+          plan_name: planName,
+          amount: monthlyPrice,
+          status: 'active',
+          payment_method: 'Pix',
+        }])
+        .select()
+        .single()
+
+      // Gera automaticamente as parcelas a partir do mês de criação (com 7 dias grátis + 1ª proporcional)
+      const createdParts = getBrazilDateParts(userCreatedAt)
+      const schedule = buildYearScheduleForUser({
+        createdAtIso: userCreatedAt,
+        targetYear: createdParts.year,
+        monthlyPrice,
+        dueDay: 10,
+      })
+
+      if (schedule.items.length > 0) {
+        await admin.from('payment_transactions').insert(
+          schedule.items.map((item) => ({
+            store_id: storeId,
+            subscription_id: createdSub?.id || null,
+            reference_month: item.reference_month,
+            due_date: item.due_date,
+            plan_name: planName,
+            amount: item.amount,
+            status: item.status,
+            payment_method: 'Pix',
+            paid_at: null,
+            notes: item.notes,
+          }))
+        )
+      }
     }
 
     return NextResponse.json({ success: true, userId })
