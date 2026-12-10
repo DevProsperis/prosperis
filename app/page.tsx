@@ -287,6 +287,15 @@ export default function Home() {
               {authLoading ? 'A enviar...' : 'Receber Código de Acesso'}
             </button>
           </form>
+
+          <div className="mt-6 pt-5 border-t border-gray-100 flex justify-center">
+            <a
+              href="/admin"
+              className="w-full text-center bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all"
+            >
+              Central Admin
+            </a>
+          </div>
         </div>
       </main>
     )
