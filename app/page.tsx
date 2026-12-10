@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildPixCopyPasteCode } from '../lib/pix'
+import { buildInventoryPrediction, PredictionSummary } from '../lib/prediction'
 import * as XLSX from 'xlsx'
 import QRCode from 'qrcode'
 
@@ -34,7 +35,7 @@ export default function Home() {
   const [store, setStore] = useState<any>(null)
   const [simulations, setSimulations] = useState<any[]>([])
   const [selectedSimId, setSelectedSimId] = useState<string>('all')
-  const [inventory, setInventory] = useState<any[]>([])
+  const [prediction, setPrediction] = useState<PredictionSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [leadTime, setLeadTime] = useState<number>(5)
 
@@ -175,37 +176,8 @@ export default function Home() {
     const { data: productData } = await query
 
     if (productData) {
-      const processed = productData.map((prod: any) => {
-        const totalSold = prod.sales_history?.reduce((acc: number, curr: any) => acc + Number(curr.quantity_sold), 0) || 0
-        const cmd = totalSold / 15
-        const currentStock = Number(prod.current_stock) || 0
-        const daysToRuputre = cmd > 0 ? currentStock / cmd : 999
-
-        let riskStatus = 'Seguro'
-        let riskBadge = 'bg-emerald-50 text-emerald-700'
-        if (daysToRuputre <= currentLeadTime || daysToRuputre <= 7) {
-          riskStatus = 'Crítico'
-          riskBadge = 'bg-red-50 text-red-700 font-bold'
-        } else if (daysToRuputre <= 15) {
-          riskStatus = 'Atenção'
-          riskBadge = 'bg-amber-50 text-amber-700 font-bold'
-        }
-
-        const targetStock = cmd * (30 + currentLeadTime)
-        const suggestedOrder = targetStock > currentStock ? Math.ceil(targetStock - currentStock) : 0
-
-        return {
-          ...prod,
-          totalSold,
-          cmd: cmd.toFixed(2),
-          daysToRuputre: daysToRuputre === 999 ? 'Sem Vendas' : Math.ceil(daysToRuputre),
-          riskStatus,
-          riskBadge,
-          suggestedOrder,
-          simulationTitle: prod.inventory_simulations?.title || 'Geral',
-        }
-      })
-      setInventory(processed)
+      const summary = buildInventoryPrediction(productData, currentLeadTime)
+      setPrediction(summary)
     }
   }
 
@@ -229,22 +201,30 @@ export default function Home() {
   }
 
   const handleExportReport = () => {
-    if (inventory.length === 0) return alert('Não existem dados para exportar.')
-    const reportData = inventory.map((item) => ({
+    const items = prediction?.items || []
+    if (items.length === 0) return alert('Não existem dados para exportar.')
+    const reportData = items.map((item) => ({
+      'Ordem Urgência': item.urgencyRank ? `${item.urgencyRank}º` : 'Não Comprar',
       Simulação: item.simulationTitle,
       SKU: item.sku,
       Produto: item.name,
       Categoria: item.category,
       'Estoque Atual': item.current_stock,
-      'CMD (un/dia)': item.cmd,
-      'Dias até Ruptura': item.daysToRuputre,
+      'CMD (un/dia)': item.cmdFormatted,
+      'Dias até Ruptura': item.daysToRuptureDisplay,
+      'Ruptura Prevista': item.ruptureDateStr || '-',
+      'Quando Comprar': item.recommendedOrderDateStr,
       'Sugestão de Compra': item.suggestedOrder,
+      'Lote / Validade': item.expiration_date
+        ? `${item.batch_number || '-'} (${formatDateBR(item.expiration_date)})`
+        : '-',
       Status: item.riskStatus,
+      Diagnóstico: item.urgencyReason,
     }))
     const ws = XLSX.utils.json_to_sheet(reportData)
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Relatorio de Compras')
-    XLSX.writeFile(wb, `Relatorio_Compras_${store?.name || 'Prosperis'}.xlsx`)
+    XLSX.utils.book_append_sheet(wb, ws, 'Plano de Compras')
+    XLSX.writeFile(wb, `Plano_Compras_${store?.name || 'Prosperis'}.xlsx`)
   }
 
   const handleEmailLogin = async (e: React.FormEvent) => {
@@ -344,9 +324,9 @@ export default function Home() {
     )
   }
 
-  const criticalCount = inventory.filter((i) => typeof i.daysToRuputre === 'number' && i.daysToRuputre <= leadTime).length
+  const items = prediction?.items || []
+  const criticalCount = prediction?.immediateBuy.length || 0
 
-  // Seleciona a mensalidade mais próxima em aberto para exibir o aviso no painel do usuário
   const nextInvoice = openInvoices.length > 0 ? openInvoices[0] : null
   const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
   const todayStr = new Date().toISOString().split('T')[0]
@@ -371,7 +351,7 @@ export default function Home() {
               Central Admin
             </a>
             <button onClick={handleExportReport} className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer">
-              Exportar Relatório (Excel)
+              Exportar Plano de Compras (Excel)
             </button>
             <a href="/simulations" className="bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold py-2 px-4 rounded-xl text-xs">
               Gerir Simulações (15d)
@@ -433,6 +413,7 @@ export default function Home() {
           </div>
         )}
 
+        {/* Filtros e Lead Time */}
         <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 mb-8 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
           <div>
             <h3 className="text-sm font-bold text-gray-800 mb-2">Visão Macro e Simulações</h3>
@@ -447,29 +428,53 @@ export default function Home() {
             <h3 className="text-sm font-bold text-gray-800 mb-2">Prazo de Entrega do Fornecedor (Lead Time)</h3>
             <div className="flex items-center gap-3">
               <input type="number" min="1" max="30" value={leadTime} onChange={(e) => handleLeadTimeChange(Number(e.target.value))} className="px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-32" />
-              <span className="text-xs font-bold text-emerald-800">dias úteis (padrão: 5)</span>
+              <span className="text-xs font-bold text-emerald-800">dias úteis (recalcula datas de pedido automaticamente)</span>
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        {/* KPIs Preditivos */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
             <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Produtos Monitorados</h3>
-            <p className="text-3xl font-extrabold text-emerald-900">{inventory.length}</p>
+            <p className="text-3xl font-extrabold text-emerald-900">{items.length}</p>
+            <span className="text-[11px] text-gray-500 mt-1 block">Ordenados por urgência de compra</span>
           </div>
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Ruptura Crítica</h3>
-            <p className="text-3xl font-extrabold text-amber-600">{criticalCount}</p>
+            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Comprar Hoje (Urgente)</h3>
+            <p className="text-3xl font-extrabold text-red-600">{criticalCount}</p>
+            <span className="text-[11px] text-red-600 font-medium mt-1 block">
+              {prediction?.immediateTotalQty || 0} un necessárias imediatamente
+            </span>
           </div>
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Motor Preditivo</h3>
-            <p className="text-3xl font-extrabold text-blue-900">Ativo</p>
+            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Programar (7 Dias)</h3>
+            <p className="text-3xl font-extrabold text-amber-600">{prediction?.thisWeekBuy.length || 0}</p>
+            <span className="text-[11px] text-gray-500 mt-1 block">Pedidos para esta semana</span>
+          </div>
+          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
+            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Capital Parado (Sem Giro)</h3>
+            <p className="text-2xl font-extrabold text-blue-900 mt-1">
+              R$ {(prediction?.stagnantCapitalValue || 0).toFixed(2)}
+            </p>
+            <span className="text-[11px] text-gray-500 mt-1 block">
+              {prediction?.expiringSoon.length || 0} item(ns) com validade &le; 30d
+            </span>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100">
-          <h3 className="text-base font-bold text-gray-800 mb-4">Inventário e Sugestão de Reposição</h3>
-          {inventory.length === 0 ? (
+        {/* Tabela Principal Ordenada por Prioridade */}
+        <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100 mb-8">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="text-base font-bold text-gray-800">Inventário Priorizado por Urgência de Compra</h3>
+              <p className="text-xs text-gray-500">
+                Os itens no topo são os que precisam ser comprados primeiro para evitar ruptura de estoque.
+              </p>
+            </div>
+          </div>
+
+          {items.length === 0 ? (
             <div className="text-center py-12">
               <p className="text-sm text-gray-500 mb-4">Nenhum produto associado a esta seleção.</p>
               <a href="/simulations" className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-6 rounded-xl text-sm">
@@ -481,29 +486,90 @@ export default function Home() {
               <table className="w-full text-left text-xs text-gray-600">
                 <thead className="bg-gray-100 text-gray-700 uppercase">
                   <tr>
-                    <th className="p-3">Simulação</th>
+                    <th className="p-3">Prioridade</th>
                     <th className="p-3">SKU</th>
                     <th className="p-3">Produto</th>
                     <th className="p-3">Estoque</th>
-                    <th className="p-3">Vendido (15d)</th>
                     <th className="p-3">CMD</th>
-                    <th className="p-3">Dias Ruptura</th>
-                    <th className="p-3">Sugestão Compra</th>
+                    <th className="p-3">Ruptura</th>
+                    <th className="p-3">Quando Comprar</th>
+                    <th className="p-3">Sugestão</th>
+                    <th className="p-3">Validade / Lote</th>
                     <th className="p-3">Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {inventory.map((prod) => (
+                  {items.map((prod) => (
                     <tr key={prod.id} className="border-b border-gray-100 hover:bg-gray-50">
-                      <td className="p-3 font-semibold text-blue-800">{prod.simulationTitle}</td>
+                      <td className="p-3">
+                        {prod.urgencyRank ? (
+                          <span
+                            className={`inline-flex items-center justify-center px-2.5 py-1 rounded-lg font-extrabold text-xs ${
+                              prod.orderUrgencyBucket === 'immediate'
+                                ? 'bg-red-600 text-white'
+                                : prod.orderUrgencyBucket === 'this_week'
+                                ? 'bg-amber-500 text-white'
+                                : 'bg-blue-900 text-white'
+                            }`}
+                          >
+                            {prod.urgencyRank}º
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-gray-400 font-semibold">—</span>
+                        )}
+                      </td>
                       <td className="p-3 font-mono">{prod.sku}</td>
-                      <td className="p-3 font-semibold text-gray-900">{prod.name}</td>
+                      <td className="p-3">
+                        <div className="font-semibold text-gray-900">{prod.name}</div>
+                        <div className="text-[11px] text-gray-400">{prod.simulationTitle}</div>
+                      </td>
                       <td className="p-3 font-bold text-emerald-800">{prod.current_stock} un</td>
-                      <td className="p-3 font-semibold">{prod.totalSold} un</td>
-                      <td className="p-3">{prod.cmd} un/dia</td>
-                      <td className="p-3 font-bold">{prod.daysToRuputre} {typeof prod.daysToRuputre === 'number' ? 'dias' : ''}</td>
-                      <td className="p-3 font-extrabold text-emerald-700 bg-emerald-50/50">+{prod.suggestedOrder} un</td>
-                      <td className="p-3"><span className={`px-2.5 py-1 rounded-full text-xs ${prod.riskBadge}`}>{prod.riskStatus}</span></td>
+                      <td className="p-3">{prod.cmdFormatted} un/dia</td>
+                      <td className="p-3">
+                        <div className="font-bold text-gray-800">
+                          {prod.daysToRuptureDisplay} {typeof prod.daysToRuptureDisplay === 'number' ? 'dias' : ''}
+                        </div>
+                        {prod.ruptureDateStr && (
+                          <div className="text-[10px] text-gray-400">Prev: {prod.ruptureDateStr}</div>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        <span
+                          className={`font-bold text-xs ${
+                            prod.orderUrgencyBucket === 'immediate'
+                              ? 'text-red-700'
+                              : prod.orderUrgencyBucket === 'this_week'
+                              ? 'text-amber-700'
+                              : prod.orderUrgencyBucket === 'no_buy'
+                              ? 'text-gray-400'
+                              : 'text-blue-900'
+                          }`}
+                        >
+                          {prod.recommendedOrderDateStr}
+                        </span>
+                      </td>
+                      <td className="p-3 font-extrabold text-emerald-700 bg-emerald-50/50">
+                        +{prod.suggestedOrder} un
+                      </td>
+                      <td className="p-3">
+                        {prod.expiration_date ? (
+                          <div>
+                            <div className="text-[11px] font-semibold text-gray-700">
+                              {formatDateBR(prod.expiration_date)}
+                            </div>
+                            {prod.expirationAlert && (
+                              <span className="text-[10px] font-bold text-red-600 block">
+                                {prod.expirationAlert}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-gray-400">-</span>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        <span className={`px-2.5 py-1 rounded-full text-xs ${prod.riskBadge}`}>{prod.riskStatus}</span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -511,6 +577,166 @@ export default function Home() {
             </div>
           )}
         </div>
+
+        {/* SEÇÃO DE RESUMOS INTELIGENTES E RECOMENDAÇÕES DE COMPRA */}
+        {prediction && items.length > 0 && (
+          <div className="space-y-6">
+            {/* Bloco 1: Diagnóstico Estratégico da Predição */}
+            <div className="bg-white rounded-2xl shadow-sm p-6 md:p-8 border border-gray-100">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4 pb-4 border-b border-gray-100">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-md">
+                    Síntese Inteligente de Reposição
+                  </span>
+                  <h3 className="text-lg font-extrabold text-gray-900 mt-1">
+                    Plano Recomendado de Compras e Ordem de Prioridade
+                  </h3>
+                </div>
+                <div className="text-xs text-gray-500">
+                  Baseado em janela de 15 dias + Lead Time de <span className="font-bold text-gray-800">{leadTime} dias</span>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {prediction.executiveInsights.map((text, index) => (
+                  <div
+                    key={index}
+                    className="p-4 rounded-xl bg-gray-50 border border-gray-200/80 text-xs text-gray-800 leading-relaxed"
+                  >
+                    {text}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Bloco 2: Cronograma Acionável em 3 Colunas */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Coluna 1: Comprar Primeiro (Hoje) */}
+              <div className="bg-white rounded-2xl shadow-sm border border-red-200 overflow-hidden flex flex-col">
+                <div className="bg-red-600 text-white px-5 py-3.5 flex justify-between items-center">
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider">1. Comprar Primeiro (Hoje)</h4>
+                    <p className="text-[11px] text-red-100">Ruptura antes ou no limite da entrega</p>
+                  </div>
+                  <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
+                    {prediction.immediateBuy.length}
+                  </span>
+                </div>
+
+                <div className="p-5 space-y-3 flex-1">
+                  {prediction.immediateBuy.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-4">Nenhum item em estado crítico hoje.</p>
+                  ) : (
+                    prediction.immediateBuy.map((item) => (
+                      <div key={item.id} className="p-3.5 rounded-xl bg-red-50/50 border border-red-100 space-y-1.5">
+                        <div className="flex justify-between items-start gap-2">
+                          <span className="text-xs font-extrabold text-gray-900">
+                            {item.urgencyRank}º • {item.name}
+                          </span>
+                          <span className="shrink-0 text-xs font-extrabold text-red-700 bg-white px-2 py-0.5 rounded-md border border-red-200">
+                            +{item.suggestedOrder} un
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-gray-600 font-mono">
+                          SKU: {item.sku} • Estoque: {item.current_stock} un ({item.daysToRuptureDisplay}d)
+                        </div>
+                        <p className="text-[11px] text-red-900 leading-snug">{item.urgencyReason}</p>
+                        {item.expirationAlert && (
+                          <p className="text-[10px] font-bold text-amber-800 bg-amber-100/80 px-2 py-1 rounded-md">
+                            {item.expirationAlert} — Fracionar compra para não perder lote.
+                          </p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Coluna 2: Programar Compra Esta Semana */}
+              <div className="bg-white rounded-2xl shadow-sm border border-amber-200 overflow-hidden flex flex-col">
+                <div className="bg-amber-500 text-white px-5 py-3.5 flex justify-between items-center">
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider">2. Programar (Próximos 7 Dias)</h4>
+                    <p className="text-[11px] text-amber-50">Agendar pedido na data indicada</p>
+                  </div>
+                  <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
+                    {prediction.thisWeekBuy.length}
+                  </span>
+                </div>
+
+                <div className="p-5 space-y-3 flex-1">
+                  {prediction.thisWeekBuy.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-4">Nenhum pedido programado para os próximos 7 dias.</p>
+                  ) : (
+                    prediction.thisWeekBuy.map((item) => (
+                      <div key={item.id} className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-100 space-y-1.5">
+                        <div className="flex justify-between items-start gap-2">
+                          <span className="text-xs font-extrabold text-gray-900">
+                            {item.urgencyRank}º • {item.name}
+                          </span>
+                          <span className="shrink-0 text-xs font-extrabold text-amber-800 bg-white px-2 py-0.5 rounded-md border border-amber-200">
+                            +{item.suggestedOrder} un
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-bold text-amber-900">
+                          Janela recomendada: {item.recommendedOrderDateStr}
+                        </div>
+                        <p className="text-[11px] text-gray-600 leading-snug">{item.urgencyReason}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Coluna 3: Compra Futura & Itens Não Recomendados */}
+              <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
+                <div className="bg-blue-950 text-white px-5 py-3.5 flex justify-between items-center">
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider">3. Compra Futura & Sem Giro</h4>
+                    <p className="text-[11px] text-blue-200">Cobertura alta ou bloqueio por falta de saída</p>
+                  </div>
+                  <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
+                    {prediction.plannedBuy.length + prediction.noBuyOrStagnant.length}
+                  </span>
+                </div>
+
+                <div className="p-5 space-y-3 flex-1">
+                  {prediction.plannedBuy.map((item) => (
+                    <div key={item.id} className="p-3.5 rounded-xl bg-blue-50/40 border border-blue-100 space-y-1">
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="text-xs font-bold text-gray-900">
+                          {item.urgencyRank}º • {item.name}
+                        </span>
+                        <span className="shrink-0 text-[11px] font-bold text-blue-900">
+                          +{item.suggestedOrder} un
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-semibold text-blue-800">
+                        {item.recommendedOrderDateStr}
+                      </div>
+                      <p className="text-[11px] text-gray-600">{item.urgencyReason}</p>
+                    </div>
+                  ))}
+
+                  {prediction.noBuyOrStagnant.map((item) => (
+                    <div key={item.id} className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="text-xs font-bold text-gray-800">{item.name}</span>
+                        <span className="shrink-0 text-[10px] font-extrabold uppercase bg-gray-200 text-gray-700 px-2 py-0.5 rounded-md">
+                          Não Comprar
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-600">{item.urgencyReason}</p>
+                      {item.expirationAlert && (
+                        <p className="text-[10px] font-bold text-red-600">{item.expirationAlert}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal de Pagamento via Pix com QR Code e Informações */}
@@ -535,7 +761,6 @@ export default function Home() {
               </button>
             </div>
 
-            {/* Resumo de Valor e Prazo */}
             <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 mb-5 flex justify-between items-center">
               <div>
                 <span className="text-[11px] text-emerald-900 block">Valor a Pagar</span>
@@ -554,7 +779,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* QR Code Pix */}
             <div className="flex flex-col items-center justify-center bg-gray-50 rounded-2xl p-5 border border-gray-200 mb-5">
               {pixQrDataUrl && (
                 <img
@@ -568,7 +792,6 @@ export default function Home() {
               </p>
             </div>
 
-            {/* Dados do Recebedor e Chave Pix */}
             <div className="space-y-2.5 text-xs bg-white border border-gray-200 rounded-xl p-4 mb-4">
               <div className="flex justify-between items-center border-b border-gray-100 pb-2">
                 <span className="text-gray-500">Favorecido / Recebedor:</span>
@@ -601,7 +824,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Código Pix Copia e Cola */}
             <div className="mb-6">
               <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
                 Pix Copia e Cola
@@ -623,7 +845,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Rodapé do Modal */}
             <div className="flex flex-col sm:flex-row gap-2 justify-end pt-3 border-t border-gray-100">
               <button
                 type="button"

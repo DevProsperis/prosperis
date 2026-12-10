@@ -27,7 +27,7 @@ export default function ImportPage() {
           .from('stores')
           .select('*')
           .eq('user_id', session.user.id)
-          .single()
+          .order('created_at', { ascending: false }).limit(1).maybeSingle()
         if (storeData) setStore(storeData)
       }
       setLoading(false)
@@ -125,7 +125,7 @@ export default function ImportPage() {
             .from('products')
             .insert([{ store_id: store.id, simulation_id: simId || null, sku, name, category, current_stock: 0, selling_price: 0 }])
             .select()
-            .single()
+            .order('created_at', { ascending: false }).limit(1).maybeSingle()
           productId = newProd?.id
         }
 
