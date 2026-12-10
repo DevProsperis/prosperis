@@ -1,0 +1,316 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+
+export default function AdminPlanosPagamentosPage() {
+  const [plans, setPlans] = useState<any[]>([])
+  const [subscriptions, setSubscriptions] = useState<any[]>([])
+  const [payments, setPayments] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [planForm, setPlanForm] = useState({
+    name: '',
+    price_monthly: '',
+    max_products: '500',
+    max_simulations: '24',
+    ai_whatsapp_enabled: true,
+    description: '',
+  })
+
+  const getPass = () => sessionStorage.getItem('prosperis_admin_pass') || ''
+
+  const loadData = async () => {
+    setLoading(true)
+    const res = await fetch('/api/admin/plans', {
+      headers: { 'x-admin-password': getPass() },
+    })
+    const json = await res.json()
+    if (res.ok) {
+      setPlans(json.plans || [])
+      setSubscriptions(json.subscriptions || [])
+      setPayments(json.payments || [])
+    }
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+
+  const handleSavePlan = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+
+    const res = await fetch('/api/admin/plans', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-password': getPass(),
+      },
+      body: JSON.stringify({
+        action: editingId ? 'update_plan' : 'create_plan',
+        id: editingId,
+        ...planForm,
+      }),
+    })
+
+    if (res.ok) {
+      setEditingId(null)
+      setPlanForm({ name: '', price_monthly: '', max_products: '500', max_simulations: '24', ai_whatsapp_enabled: true, description: '' })
+      await loadData()
+    }
+    setSaving(false)
+  }
+
+  const handleEditClick = (p: any) => {
+    setEditingId(p.id)
+    setPlanForm({
+      name: p.name,
+      price_monthly: String(p.price_monthly),
+      max_products: String(p.max_products),
+      max_simulations: String(p.max_simulations),
+      ai_whatsapp_enabled: Boolean(p.ai_whatsapp_enabled),
+      description: p.description || '',
+    })
+  }
+
+  const handleDeletePlan = async (id: string) => {
+    if (!confirm('Deseja remover este plano do catálogo?')) return
+    await fetch('/api/admin/plans', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-password': getPass(),
+      },
+      body: JSON.stringify({ action: 'delete_plan', id }),
+    })
+    await loadData()
+  }
+
+  if (loading) return <div className="p-8 text-center text-xs text-gray-500">A carregar planos e pagamentos...</div>
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h1 className="text-2xl font-extrabold text-gray-900">Planos & Pagamentos</h1>
+        <p className="text-xs text-gray-500 mt-1">
+          Cadastre os planos comerciais do Prosperis e acompanhe as assinaturas e faturas de todos os clientes.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
+          <h2 className="text-base font-bold text-gray-900 mb-4">
+            {editingId ? 'Editar Plano' : 'Cadastrar Novo Plano'}
+          </h2>
+          <form onSubmit={handleSavePlan} className="space-y-3 text-xs">
+            <div>
+              <label className="font-bold text-gray-700 block mb-1">Nome do Plano</label>
+              <input
+                required
+                type="text"
+                value={planForm.name}
+                onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                placeholder="Ex: Enterprise Agro"
+                className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Valor Mensal (R$)</label>
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  value={planForm.price_monthly}
+                  onChange={(e) => setPlanForm({ ...planForm, price_monthly: e.target.value })}
+                  placeholder="197.00"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Limite de SKUs</label>
+                <input
+                  required
+                  type="number"
+                  value={planForm.max_products}
+                  onChange={(e) => setPlanForm({ ...planForm, max_products: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 items-center">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Simulações / Ano</label>
+                <input
+                  required
+                  type="number"
+                  value={planForm.max_simulations}
+                  onChange={(e) => setPlanForm({ ...planForm, max_simulations: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <label className="flex items-center gap-2 pt-4 font-semibold text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={planForm.ai_whatsapp_enabled}
+                  onChange={(e) => setPlanForm({ ...planForm, ai_whatsapp_enabled: e.target.checked })}
+                />
+                IA no WhatsApp
+              </label>
+            </div>
+
+            <div>
+              <label className="font-bold text-gray-700 block mb-1">Descrição Comercial</label>
+              <textarea
+                rows={2}
+                value={planForm.description}
+                onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-gray-300"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="submit"
+                disabled={saving}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 px-4 rounded-xl cursor-pointer"
+              >
+                {saving ? 'A guardar...' : editingId ? 'Atualizar Plano' : 'Criar Plano'}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(null)
+                    setPlanForm({ name: '', price_monthly: '', max_products: '500', max_simulations: '24', ai_whatsapp_enabled: true, description: '' })
+                  }}
+                  className="bg-gray-100 text-gray-700 font-semibold py-2.5 px-4 rounded-xl cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+
+        <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+          {plans.map((p) => (
+            <div key={p.id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 flex flex-col justify-between">
+              <div>
+                <div className="flex justify-between items-start">
+                  <h3 className="text-lg font-extrabold text-emerald-950">{p.name}</h3>
+                  <span className="text-lg font-extrabold text-emerald-700">
+                    R$ {Number(p.price_monthly).toFixed(2)}<span className="text-xs font-normal text-gray-400">/mês</span>
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 mt-2">{p.description || 'Sem descrição.'}</p>
+                <ul className="mt-4 space-y-1 text-xs text-gray-700 font-medium">
+                  <li>Até {p.max_products} produtos monitorados</li>
+                  <li>Até {p.max_simulations} simulações quinzenais</li>
+                  <li>Agente WhatsApp IA: {p.ai_whatsapp_enabled ? 'Incluso' : 'Não incluso'}</li>
+                </ul>
+              </div>
+
+              <div className="flex gap-2 mt-6 pt-4 border-t border-gray-100">
+                <button
+                  onClick={() => handleEditClick(p)}
+                  className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-900 font-semibold text-xs cursor-pointer"
+                >
+                  Editar
+                </button>
+                <button
+                  onClick={() => handleDeletePlan(p.id)}
+                  className="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold text-xs cursor-pointer"
+                >
+                  Excluir
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
+        <h2 className="text-base font-bold text-gray-900 mb-4">Assinaturas Ativas e Controle de Inadimplência</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs text-gray-600">
+            <thead className="bg-gray-100 text-gray-700 uppercase">
+              <tr>
+                <th className="p-3">Loja</th>
+                <th className="p-3">Plano</th>
+                <th className="p-3">Valor</th>
+                <th className="p-3">Vencimento</th>
+                <th className="p-3">Status</th>
+                <th className="p-3">Gestão</th>
+              </tr>
+            </thead>
+            <tbody>
+              {subscriptions.map((sub) => (
+                <tr key={sub.id} className="border-b border-gray-100">
+                  <td className="p-3 font-bold text-gray-900">{sub.store?.name || 'Loja'}</td>
+                  <td className="p-3 font-semibold text-blue-900">{sub.plan_name}</td>
+                  <td className="p-3 font-bold">R$ {Number(sub.amount).toFixed(2)}</td>
+                  <td className="p-3">{new Date(sub.current_period_end).toLocaleDateString()}</td>
+                  <td className="p-3">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                        sub.status === 'active'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      {sub.status === 'active' ? 'Ativa' : sub.status}
+                    </span>
+                  </td>
+                  <td className="p-3">
+                    {sub.store?.user_id && (
+                      <a
+                        href={`/admin/users/${sub.store.user_id}/financeiro`}
+                        className="text-emerald-700 font-bold hover:underline"
+                      >
+                        Abrir Financeiro
+                      </a>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
+        <h2 className="text-base font-bold text-gray-900 mb-4">Histórico Global de Pagamentos</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs text-gray-600">
+            <thead className="bg-gray-100 text-gray-700 uppercase">
+              <tr>
+                <th className="p-3">Data</th>
+                <th className="p-3">Estabelecimento</th>
+                <th className="p-3">Plano</th>
+                <th className="p-3">Método</th>
+                <th className="p-3">Valor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.map((tx) => (
+                <tr key={tx.id} className="border-b border-gray-100">
+                  <td className="p-3">{new Date(tx.paid_at || tx.created_at).toLocaleDateString()}</td>
+                  <td className="p-3 font-bold text-gray-900">{tx.store?.name || '-'}</td>
+                  <td className="p-3">{tx.plan_name}</td>
+                  <td className="p-3">{tx.payment_method}</td>
+                  <td className="p-3 font-bold text-emerald-800">R$ {Number(tx.amount).toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
