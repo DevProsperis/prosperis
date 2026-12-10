@@ -287,15 +287,6 @@ export default function Home() {
               {authLoading ? 'A enviar...' : 'Receber Código de Acesso'}
             </button>
           </form>
-
-          <div className="mt-6 pt-5 border-t border-gray-100 flex justify-center">
-            <a
-              href="/admin"
-              className="w-full text-center bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all"
-            >
-              Central Admin
-            </a>
-          </div>
         </div>
       </main>
     )
@@ -305,11 +296,8 @@ export default function Home() {
     return (
       <main className="min-h-screen flex flex-col justify-center items-center p-6">
         <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
-          <div className="flex justify-between items-center mb-6">
+          <div className="text-center mb-6">
             <h1 className="text-2xl font-extrabold text-emerald-900">Configure o seu Estabelecimento</h1>
-            <a href="/admin" className="bg-blue-950 text-white font-semibold py-2 px-3 rounded-xl text-xs">
-              Central Admin
-            </a>
           </div>
           <form onSubmit={handleCreateStore} className="space-y-4">
             <input type="text" required value={storeName} onChange={(e) => setStoreName(e.target.value)} placeholder="Nome da Loja" className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none" />
@@ -344,12 +332,6 @@ export default function Home() {
             <p className="text-xs text-gray-500 mt-1">CNPJ: {store.cnpj} • {store.city}</p>
           </div>
           <div className="flex flex-wrap gap-3 items-center">
-            <a
-              href="/admin"
-              className="bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2 px-4 rounded-xl text-xs shadow-sm"
-            >
-              Central Admin
-            </a>
             <button onClick={handleExportReport} className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer">
               Exportar Plano de Compras (Excel)
             </button>
