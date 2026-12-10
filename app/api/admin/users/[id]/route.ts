@@ -277,12 +277,76 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true, created: toInsert.length })
     }
 
+    // Restaurar um mês específico ou o ano inteiro para os valores pré-definidos
+    if (body.action === 'reset_to_default') {
+      const { store_id, year, single_month, plan_name, amount, due_day, payment_method } = body
+      if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
+
+      const { data: authData } = await admin.auth.admin.getUserById(userId)
+      const createdAtIso = authData?.user?.created_at || null
+
+      const schedule = buildYearScheduleForUser({
+        createdAtIso,
+        targetYear: Number(year),
+        monthlyPrice: Number(amount || 0),
+        dueDay: Number(due_day || 10),
+        singleMonth: single_month ? Number(single_month) : null,
+      })
+
+      if (schedule.error) {
+        return NextResponse.json({ error: schedule.error }, { status: 400 })
+      }
+
+      const { data: sub } = await admin.from('subscriptions').select('id').eq('store_id', store_id).maybeSingle()
+
+      for (const item of schedule.items) {
+        const { data: existing } = await admin
+          .from('payment_transactions')
+          .select('id')
+          .eq('store_id', store_id)
+          .eq('reference_month', item.reference_month)
+          .maybeSingle()
+
+        const resetPayload: any = {
+          store_id,
+          subscription_id: sub?.id || null,
+          reference_month: item.reference_month,
+          due_date: item.due_date,
+          plan_name: plan_name || 'Starter',
+          amount: item.amount,
+          status: item.status,
+          payment_method: payment_method || 'Pix',
+          paid_at: null,
+          notified_paid_at: null,
+          notes: item.notes,
+          mp_payment_id: null,
+          mp_qr_code: null,
+          mp_qr_code_base64: null,
+          mp_ticket_url: null,
+        }
+
+        if (existing?.id) {
+          const { error } = await admin.from('payment_transactions').update(resetPayload).eq('id', existing.id)
+          if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+        } else {
+          const { error } = await admin.from('payment_transactions').insert([resetPayload])
+          if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+        }
+      }
+
+      return NextResponse.json({ success: true, count: schedule.items.length })
+    }
+
+    // Alterar / Criar / Dar Baixa / Estornar / Isentar Mensalidade Específica
     if (body.action === 'set_month_status') {
       const { store_id, invoice_id, reference_month, due_date, plan_name, amount, status, payment_method, paid_at, notes } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
 
+      const { data: sub } = await admin.from('subscriptions').select('id').eq('store_id', store_id).maybeSingle()
+
       const payload: any = {
         store_id,
+        subscription_id: sub?.id || null,
         reference_month,
         due_date: due_date || `${reference_month}-10`,
         plan_name: plan_name || 'Starter',
@@ -290,11 +354,30 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         status,
         payment_method: payment_method || 'Pix',
         paid_at: status === 'paid' ? (paid_at || new Date().toISOString()) : null,
-        notes: notes || '',
+        notes: notes !== undefined ? notes : '',
       }
 
-      if (invoice_id) {
-        const { error } = await admin.from('payment_transactions').update(payload).eq('id', invoice_id)
+      // Se não está pago, limpa QR Code antigo do Mercado Pago para que seja regerado com o novo valor/vencimento
+      if (status !== 'paid') {
+        payload.mp_payment_id = null
+        payload.mp_qr_code = null
+        payload.mp_qr_code_base64 = null
+        payload.mp_ticket_url = null
+      }
+
+      let targetId = invoice_id || null
+      if (!targetId) {
+        const { data: existing } = await admin
+          .from('payment_transactions')
+          .select('id')
+          .eq('store_id', store_id)
+          .eq('reference_month', reference_month)
+          .maybeSingle()
+        targetId = existing?.id || null
+      }
+
+      if (targetId) {
+        const { error } = await admin.from('payment_transactions').update(payload).eq('id', targetId)
         if (error) return NextResponse.json({ error: error.message }, { status: 400 })
       } else {
         const { error } = await admin.from('payment_transactions').insert([payload])
