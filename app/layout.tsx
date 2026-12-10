@@ -1,11 +1,8 @@
 import './globals.css'
 import type { Metadata } from 'next'
+import { getSafeSiteUrl } from '../lib/siteUrl'
 
-const rawSiteUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://prosperis.vercel.app').trim()
-const siteUrl =
-  rawSiteUrl.startsWith('http://') || rawSiteUrl.startsWith('https://')
-    ? rawSiteUrl.replace(/\/+$/, '')
-    : `https://${rawSiteUrl.replace(/\/+$/, '')}`
+const siteUrl = getSafeSiteUrl()
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
