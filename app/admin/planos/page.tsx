@@ -9,6 +9,14 @@ export default function AdminPlanosPagamentosPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
+  const [pixForm, setPixForm] = useState({
+    pix_key_type: 'E-mail',
+    pix_key: '',
+    pix_receiver_name: '',
+    pix_receiver_city: '',
+    pix_bank_name: '',
+  })
+
   const [editingId, setEditingId] = useState<string | null>(null)
   const [planForm, setPlanForm] = useState({
     name: '',
@@ -23,7 +31,8 @@ export default function AdminPlanosPagamentosPage() {
 
   const loadData = async () => {
     setLoading(true)
-    const res = await fetch('/api/admin/plans', {
+    const res = await fetch(`/api/admin/plans?t=${Date.now()}`, {
+      cache: 'no-store',
       headers: { 'x-admin-password': getPass() },
     })
     const json = await res.json()
@@ -31,6 +40,15 @@ export default function AdminPlanosPagamentosPage() {
       setPlans(json.plans || [])
       setSubscriptions(json.subscriptions || [])
       setPayments(json.payments || [])
+      if (json.pix) {
+        setPixForm({
+          pix_key_type: json.pix.pix_key_type || 'E-mail',
+          pix_key: json.pix.pix_key || '',
+          pix_receiver_name: json.pix.pix_receiver_name || '',
+          pix_receiver_city: json.pix.pix_receiver_city || '',
+          pix_bank_name: json.pix.pix_bank_name || '',
+        })
+      }
     }
     setLoading(false)
   }
@@ -38,6 +56,24 @@ export default function AdminPlanosPagamentosPage() {
   useEffect(() => {
     loadData()
   }, [])
+
+  const handleSavePix = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    const res = await fetch('/api/admin/plans', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-password': getPass(),
+      },
+      body: JSON.stringify({ action: 'save_pix', ...pixForm }),
+    })
+    if (res.ok) {
+      alert('Dados do Pix atualizados! Todos os QR Codes gerados para os clientes usarão esta chave.')
+      await loadData()
+    }
+    setSaving(false)
+  }
 
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -96,10 +132,97 @@ export default function AdminPlanosPagamentosPage() {
       <div>
         <h1 className="text-2xl font-extrabold text-gray-900">Planos & Pagamentos</h1>
         <p className="text-xs text-gray-500 mt-1">
-          Cadastre os planos comerciais do Prosperis e acompanhe as assinaturas e faturas de todos os clientes.
+          Configure sua chave Pix de recebimento, cadastre planos comerciais e acompanhe as assinaturas.
         </p>
       </div>
 
+      {/* Configuração de Recebimento via Pix */}
+      <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm p-6">
+        <div className="mb-4">
+          <h2 className="text-base font-extrabold text-emerald-950">Configuração de Recebimento via Pix (QR Code do Cliente)</h2>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Estes dados são usados automaticamente para gerar o QR Code e o código Pix Copia e Cola no painel dos clientes.
+          </p>
+        </div>
+
+        <form onSubmit={handleSavePix} className="grid grid-cols-1 md:grid-cols-6 gap-3 text-xs items-end">
+          <div>
+            <label className="font-bold text-gray-700 block mb-1">Tipo de Chave</label>
+            <select
+              value={pixForm.pix_key_type}
+              onChange={(e) => setPixForm({ ...pixForm, pix_key_type: e.target.value })}
+              className="w-full px-3 py-2.5 rounded-xl border border-gray-300 bg-white"
+            >
+              <option value="E-mail">E-mail</option>
+              <option value="CPF">CPF</option>
+              <option value="CNPJ">CNPJ</option>
+              <option value="Telefone">Telefone</option>
+              <option value="Chave Aleatória">Chave Aleatória</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="font-bold text-gray-700 block mb-1">Chave Pix</label>
+            <input
+              required
+              type="text"
+              value={pixForm.pix_key}
+              onChange={(e) => setPixForm({ ...pixForm, pix_key: e.target.value })}
+              placeholder="Ex: dev.prosperis@gmail.com"
+              className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+            />
+          </div>
+
+          <div>
+            <label className="font-bold text-gray-700 block mb-1">Nome do Recebedor</label>
+            <input
+              required
+              type="text"
+              maxLength={25}
+              value={pixForm.pix_receiver_name}
+              onChange={(e) => setPixForm({ ...pixForm, pix_receiver_name: e.target.value })}
+              placeholder="PROSPERIS"
+              className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+            />
+          </div>
+
+          <div>
+            <label className="font-bold text-gray-700 block mb-1">Banco / Instituição</label>
+            <input
+              type="text"
+              value={pixForm.pix_bank_name}
+              onChange={(e) => setPixForm({ ...pixForm, pix_bank_name: e.target.value })}
+              placeholder="Ex: Nubank / Mercado Pago"
+              className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+            />
+          </div>
+
+          <div>
+            <label className="font-bold text-gray-700 block mb-1">Cidade</label>
+            <input
+              required
+              type="text"
+              maxLength={15}
+              value={pixForm.pix_receiver_city}
+              onChange={(e) => setPixForm({ ...pixForm, pix_receiver_city: e.target.value })}
+              placeholder="CACHOEIRA DO SUL"
+              className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+            />
+          </div>
+
+          <div className="md:col-span-6 flex justify-end pt-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 px-6 rounded-xl cursor-pointer shadow-sm"
+            >
+              {saving ? 'A guardar...' : 'Salvar Dados do Pix'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Cadastro e Edição de Planos */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
           <h2 className="text-base font-bold text-gray-900 mb-4">
@@ -235,6 +358,7 @@ export default function AdminPlanosPagamentosPage() {
         </div>
       </div>
 
+      {/* Assinaturas por Loja */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
         <h2 className="text-base font-bold text-gray-900 mb-4">Assinaturas Ativas e Controle de Inadimplência</h2>
         <div className="overflow-x-auto">
@@ -284,6 +408,7 @@ export default function AdminPlanosPagamentosPage() {
         </div>
       </div>
 
+      {/* Histórico Global de Pagamentos */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
         <h2 className="text-base font-bold text-gray-900 mb-4">Histórico Global de Pagamentos</h2>
         <div className="overflow-x-auto">

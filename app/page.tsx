@@ -2,16 +2,50 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
+import { buildPixCopyPasteCode } from '../lib/pix'
 import * as XLSX from 'xlsx'
+import QRCode from 'qrcode'
+
+function addDaysToDateStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + days))
+  const yy = dt.getUTCFullYear()
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getUTCDate()).padStart(2, '0')
+  return `${yy}-${mm}-${dd}`
+}
+
+function formatDateBR(dateStr: string): string {
+  if (!dateStr) return '-'
+  const parts = dateStr.split('T')[0].split('-')
+  if (parts.length !== 3) return dateStr
+  return `${parts[2]}/${parts[1]}/${parts[0]}`
+}
+
+function formatMonthBR(refMonth: string): string {
+  if (!refMonth) return '-'
+  const [y, m] = refMonth.split('-')
+  return `${m}/${y}`
+}
 
 export default function Home() {
   const [user, setUser] = useState<any>(null)
+  const [accessToken, setAccessToken] = useState<string>('')
   const [store, setStore] = useState<any>(null)
   const [simulations, setSimulations] = useState<any[]>([])
   const [selectedSimId, setSelectedSimId] = useState<string>('all')
   const [inventory, setInventory] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [leadTime, setLeadTime] = useState<number>(5)
+
+  // Mensalidades e Pix do Usuário
+  const [openInvoices, setOpenInvoices] = useState<any[]>([])
+  const [pixConfig, setPixConfig] = useState<any>(null)
+  const [selectedInvoiceForPix, setSelectedInvoiceForPix] = useState<any>(null)
+  const [pixQrDataUrl, setPixQrDataUrl] = useState<string>('')
+  const [pixCopyPaste, setPixCopyPaste] = useState<string>('')
+  const [copiedField, setCopiedField] = useState<string>('')
+  const [notifyingPaid, setNotifyingPaid] = useState(false)
 
   const [email, setEmail] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
@@ -22,6 +56,23 @@ export default function Home() {
   const [city, setCity] = useState('')
   const [savingStore, setSavingStore] = useState(false)
 
+  const fetchUserInvoices = async (token: string) => {
+    try {
+      const res = await fetch(`/api/billing/invoices?t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (res.ok) {
+        const json = await res.json()
+        const opens = (json.invoices || []).filter((inv: any) => inv.status === 'open')
+        setOpenInvoices(opens)
+        setPixConfig(json.pix || null)
+      }
+    } catch {
+      // ignora erro de rede pontual
+    }
+  }
+
   useEffect(() => {
     const checkAuthAndData = async () => {
       setLoading(true)
@@ -29,10 +80,14 @@ export default function Home() {
 
       if (session?.user) {
         setUser(session.user)
+        setAccessToken(session.access_token)
+
         const { data: storeData } = await supabase
           .from('stores')
           .select('*')
           .eq('user_id', session.user.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
           .maybeSingle()
 
         if (storeData) {
@@ -44,13 +99,71 @@ export default function Home() {
             .order('created_at', { ascending: false })
 
           if (simData) setSimulations(simData)
-          await fetchInventory(storeData.id, 'all', leadTime)
+          await Promise.all([
+            fetchInventory(storeData.id, 'all', leadTime),
+            fetchUserInvoices(session.access_token),
+          ])
         }
       }
       setLoading(false)
     }
     checkAuthAndData()
   }, [])
+
+  const openPixPaymentModal = async (invoice: any) => {
+    const cfg = pixConfig || {
+      pix_key: 'dev.prosperis@gmail.com',
+      pix_key_type: 'E-mail',
+      pix_receiver_name: 'PROSPERIS TECNOLOGIA',
+      pix_receiver_city: 'CACHOEIRA DO SUL',
+      pix_bank_name: 'Instituição Financeira',
+    }
+
+    const txId = `PROSPERIS${(invoice.reference_month || '').replace('-', '')}`
+    const brCode = buildPixCopyPasteCode({
+      pixKey: cfg.pix_key,
+      receiverName: cfg.pix_receiver_name,
+      receiverCity: cfg.pix_receiver_city,
+      amount: Number(invoice.amount || 0),
+      txId,
+    })
+
+    const qrData = await QRCode.toDataURL(brCode, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#064e3b', light: '#ffffff' },
+    })
+
+    setPixCopyPaste(brCode)
+    setPixQrDataUrl(qrData)
+    setCopiedField('')
+    setSelectedInvoiceForPix(invoice)
+  }
+
+  const handleCopyText = (text: string, fieldName: string) => {
+    navigator.clipboard.writeText(text)
+    setCopiedField(fieldName)
+    setTimeout(() => setCopiedField(''), 2500)
+  }
+
+  const handleNotifyPayment = async () => {
+    if (!selectedInvoiceForPix || !accessToken) return
+    setNotifyingPaid(true)
+    const res = await fetch('/api/billing/invoices', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ invoice_id: selectedInvoiceForPix.id }),
+    })
+    if (res.ok) {
+      alert('Aviso de pagamento enviado com sucesso! A baixa será confirmada em breve.')
+      await fetchUserInvoices(accessToken)
+      setSelectedInvoiceForPix(null)
+    }
+    setNotifyingPaid(false)
+  }
 
   const fetchInventory = async (storeId: string, simId: string, currentLeadTime: number) => {
     let query = supabase
@@ -233,10 +346,16 @@ export default function Home() {
 
   const criticalCount = inventory.filter((i) => typeof i.daysToRuputre === 'number' && i.daysToRuputre <= leadTime).length
 
+  // Seleciona a mensalidade mais próxima em aberto para exibir o aviso no painel do usuário
+  const nextInvoice = openInvoices.length > 0 ? openInvoices[0] : null
+  const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
+  const todayStr = new Date().toISOString().split('T')[0]
+  const isPastGrace = graceLimitStr && todayStr > graceLimitStr
+
   return (
     <main className="min-h-screen p-8">
       <div className="max-w-7xl mx-auto">
-        <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+        <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
           <div>
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">P</div>
@@ -262,6 +381,57 @@ export default function Home() {
             </button>
           </div>
         </header>
+
+        {/* Aviso de Mensalidade Liberada para Pagamento (até 5 dias após o vencimento) */}
+        {nextInvoice && (
+          <div
+            className={`rounded-2xl p-5 mb-8 border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+              isPastGrace
+                ? 'bg-red-50 border-red-200 text-red-950'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-md ${
+                    isPastGrace ? 'bg-red-600 text-white' : 'bg-amber-500 text-white'
+                  }`}
+                >
+                  {isPastGrace ? 'Mensalidade Vencida' : 'Mensalidade Liberada'}
+                </span>
+                <span className="text-xs font-extrabold">
+                  Referência {formatMonthBR(nextInvoice.reference_month)} • Plano {nextInvoice.plan_name} • R${' '}
+                  {Number(nextInvoice.amount).toFixed(2)}
+                </span>
+              </div>
+
+              <p className="text-xs leading-relaxed">
+                Sua mensalidade (vencimento em{' '}
+                <span className="font-bold">{formatDateBR(nextInvoice.due_date)}</span>) está{' '}
+                <span className="font-bold">liberada para pagamento em até 5 dias após o vencimento</span>{' '}
+                (prazo limite até <span className="font-bold">{formatDateBR(graceLimitStr)}</span>).
+                {nextInvoice.notes ? ` (${nextInvoice.notes})` : ''}
+              </p>
+
+              {nextInvoice.notified_paid_at && (
+                <p className="text-[11px] font-semibold text-emerald-800">
+                  Você já informou o pagamento Pix desta parcela. Aguardando confirmação financeira.
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => openPixPaymentModal(nextInvoice)}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 px-6 rounded-xl text-xs shadow-md transition-all cursor-pointer"
+              >
+                Pagar via Pix
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 mb-8 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
           <div>
@@ -342,6 +512,138 @@ export default function Home() {
           )}
         </div>
       </div>
+
+      {/* Modal de Pagamento via Pix com QR Code e Informações */}
+      {selectedInvoiceForPix && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 md:p-8 border border-gray-100 max-h-[92vh] overflow-y-auto">
+            <div className="flex justify-between items-start mb-4">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-md">
+                  Pagamento Instantâneo Pix
+                </span>
+                <h2 className="text-lg font-extrabold text-gray-900 mt-1">
+                  Mensalidade {formatMonthBR(selectedInvoiceForPix.reference_month)} — {selectedInvoiceForPix.plan_name}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoiceForPix(null)}
+                className="text-gray-400 hover:text-gray-700 font-bold text-sm px-2 py-1 cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+
+            {/* Resumo de Valor e Prazo */}
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 mb-5 flex justify-between items-center">
+              <div>
+                <span className="text-[11px] text-emerald-900 block">Valor a Pagar</span>
+                <span className="text-2xl font-extrabold text-emerald-950">
+                  R$ {Number(selectedInvoiceForPix.amount).toFixed(2)}
+                </span>
+              </div>
+              <div className="text-right text-[11px] text-emerald-900">
+                <div>Vencimento: <span className="font-bold">{formatDateBR(selectedInvoiceForPix.due_date)}</span></div>
+                <div>
+                  Pagável até:{' '}
+                  <span className="font-bold">
+                    {formatDateBR(addDaysToDateStr(selectedInvoiceForPix.due_date, 5))}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* QR Code Pix */}
+            <div className="flex flex-col items-center justify-center bg-gray-50 rounded-2xl p-5 border border-gray-200 mb-5">
+              {pixQrDataUrl && (
+                <img
+                  src={pixQrDataUrl}
+                  alt="QR Code Pix"
+                  className="w-48 h-48 rounded-xl border border-gray-200 bg-white p-2 shadow-sm"
+                />
+              )}
+              <p className="text-[11px] text-gray-500 mt-3 text-center">
+                Abra o aplicativo do seu banco, escolha <span className="font-bold text-gray-700">Pagar com QR Code</span> e aponte a câmera acima.
+              </p>
+            </div>
+
+            {/* Dados do Recebedor e Chave Pix */}
+            <div className="space-y-2.5 text-xs bg-white border border-gray-200 rounded-xl p-4 mb-4">
+              <div className="flex justify-between items-center border-b border-gray-100 pb-2">
+                <span className="text-gray-500">Favorecido / Recebedor:</span>
+                <span className="font-bold text-gray-900">{pixConfig?.pix_receiver_name || 'PROSPERIS TECNOLOGIA'}</span>
+              </div>
+              <div className="flex justify-between items-center border-b border-gray-100 pb-2">
+                <span className="text-gray-500">Instituição / Banco:</span>
+                <span className="font-semibold text-gray-800">{pixConfig?.pix_bank_name || 'Instituição Financeira'}</span>
+              </div>
+              <div className="flex justify-between items-center border-b border-gray-100 pb-2">
+                <span className="text-gray-500">Cidade:</span>
+                <span className="font-semibold text-gray-800">{pixConfig?.pix_receiver_city || 'CACHOEIRA DO SUL'}</span>
+              </div>
+              <div className="flex justify-between items-center pt-0.5 gap-2">
+                <div>
+                  <span className="text-gray-500 block text-[11px]">
+                    Chave Pix ({pixConfig?.pix_key_type || 'E-mail'}):
+                  </span>
+                  <span className="font-mono font-bold text-emerald-900 break-all">
+                    {pixConfig?.pix_key || 'dev.prosperis@gmail.com'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(pixConfig?.pix_key || 'dev.prosperis@gmail.com', 'key')}
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-[11px] cursor-pointer"
+                >
+                  {copiedField === 'key' ? 'Copiada!' : 'Copiar Chave'}
+                </button>
+              </div>
+            </div>
+
+            {/* Código Pix Copia e Cola */}
+            <div className="mb-6">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                Pix Copia e Cola
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={pixCopyPaste}
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-gray-300 bg-gray-50 text-[11px] font-mono text-gray-700 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(pixCopyPaste, 'brcode')}
+                  className="px-4 py-2.5 rounded-xl bg-blue-950 hover:bg-blue-900 text-white font-bold text-xs cursor-pointer shrink-0"
+                >
+                  {copiedField === 'brcode' ? 'Copiado!' : 'Copiar Código'}
+                </button>
+              </div>
+            </div>
+
+            {/* Rodapé do Modal */}
+            <div className="flex flex-col sm:flex-row gap-2 justify-end pt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setSelectedInvoiceForPix(null)}
+                className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs cursor-pointer"
+              >
+                Fechar
+              </button>
+              <button
+                type="button"
+                disabled={notifyingPaid}
+                onClick={handleNotifyPayment}
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer shadow-sm"
+              >
+                {notifyingPaid ? 'A registrar...' : 'Já realizei o pagamento'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

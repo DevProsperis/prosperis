@@ -1,17 +1,26 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminRequest } from '../../../../lib/supabaseAdmin'
 
+export const dynamic = 'force-dynamic'
+
 export async function GET(req: Request) {
   try {
     const ctx = await verifyAdminRequest(req)
     if (!ctx) return NextResponse.json({ error: 'Acesso não autorizado' }, { status: 401 })
     const { admin } = ctx
 
-    const [{ data: plans }, { data: subscriptions }, { data: stores }, { data: payments }] = await Promise.all([
+    const [
+      { data: plans },
+      { data: subscriptions },
+      { data: stores },
+      { data: payments },
+      { data: pixSettings },
+    ] = await Promise.all([
       admin.from('plans').select('*').order('price_monthly', { ascending: true }),
       admin.from('subscriptions').select('*').order('updated_at', { ascending: false }),
       admin.from('stores').select('id, name, cnpj, city, user_id'),
       admin.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(30),
+      admin.from('system_settings').select('*').eq('id', 'default').maybeSingle(),
     ])
 
     const enrichedSubs = (subscriptions || []).map((sub: any) => ({
@@ -28,6 +37,13 @@ export async function GET(req: Request) {
       plans: plans || [],
       subscriptions: enrichedSubs,
       payments: enrichedPayments,
+      pix: pixSettings || {
+        pix_key: 'dev.prosperis@gmail.com',
+        pix_key_type: 'E-mail',
+        pix_receiver_name: 'PROSPERIS TECNOLOGIA',
+        pix_receiver_city: 'CACHOEIRA DO SUL',
+        pix_bank_name: 'Instituição Financeira',
+      },
     })
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })
@@ -40,6 +56,22 @@ export async function POST(req: Request) {
     if (!ctx) return NextResponse.json({ error: 'Acesso não autorizado' }, { status: 401 })
     const { admin } = ctx
     const body = await req.json()
+
+    if (body.action === 'save_pix') {
+      const { error } = await admin.from('system_settings').upsert([
+        {
+          id: 'default',
+          pix_key: (body.pix_key || '').trim(),
+          pix_key_type: body.pix_key_type || 'Chave Aleatória',
+          pix_receiver_name: (body.pix_receiver_name || 'PROSPERIS').trim(),
+          pix_receiver_city: (body.pix_receiver_city || 'CACHOEIRA DO SUL').trim(),
+          pix_bank_name: (body.pix_bank_name || '').trim(),
+          updated_at: new Date().toISOString(),
+        },
+      ])
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+      return NextResponse.json({ success: true })
+    }
 
     if (body.action === 'create_plan') {
       const { error } = await admin.from('plans').insert([{
