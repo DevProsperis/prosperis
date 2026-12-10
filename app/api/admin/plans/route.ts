@@ -42,7 +42,8 @@ export async function GET(req: Request) {
         pix_key_type: 'E-mail',
         pix_receiver_name: 'PROSPERIS TECNOLOGIA',
         pix_receiver_city: 'CACHOEIRA DO SUL',
-        pix_bank_name: 'Instituição Financeira',
+        pix_bank_name: 'Mercado Pago',
+        mp_access_token: '',
       },
     })
   } catch (err: any) {
@@ -56,6 +57,19 @@ export async function POST(req: Request) {
     if (!ctx) return NextResponse.json({ error: 'Acesso não autorizado' }, { status: 401 })
     const { admin } = ctx
     const body = await req.json()
+
+    if (body.action === 'save_mercadopago') {
+      const { error } = await admin.from('system_settings').upsert([
+        {
+          id: 'default',
+          mp_access_token: (body.mp_access_token || '').trim(),
+          mp_enabled: Boolean((body.mp_access_token || '').trim()),
+          updated_at: new Date().toISOString(),
+        },
+      ])
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+      return NextResponse.json({ success: true })
+    }
 
     if (body.action === 'save_pix') {
       const { error } = await admin.from('system_settings').upsert([

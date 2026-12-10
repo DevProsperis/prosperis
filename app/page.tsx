@@ -2,10 +2,8 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
-import { buildPixCopyPasteCode } from '../lib/pix'
 import { buildInventoryPrediction, PredictionSummary } from '../lib/prediction'
 import * as XLSX from 'xlsx'
-import QRCode from 'qrcode'
 
 function addDaysToDateStr(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split('-').map(Number)
@@ -39,14 +37,17 @@ export default function Home() {
   const [loading, setLoading] = useState(true)
   const [leadTime, setLeadTime] = useState<number>(5)
 
-  // Mensalidades e Pix do Usuário
+  // Mensalidades e Pix Mercado Pago
   const [openInvoices, setOpenInvoices] = useState<any[]>([])
   const [pixConfig, setPixConfig] = useState<any>(null)
   const [selectedInvoiceForPix, setSelectedInvoiceForPix] = useState<any>(null)
+  const [pixLoading, setPixLoading] = useState(false)
+  const [pixMode, setPixMode] = useState<'mercadopago' | 'static'>('mercadopago')
   const [pixQrDataUrl, setPixQrDataUrl] = useState<string>('')
   const [pixCopyPaste, setPixCopyPaste] = useState<string>('')
+  const [pixTicketUrl, setPixTicketUrl] = useState<string>('')
   const [copiedField, setCopiedField] = useState<string>('')
-  const [notifyingPaid, setNotifyingPaid] = useState(false)
+  const [checkingPayment, setCheckingPayment] = useState(false)
 
   const [email, setEmail] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
@@ -112,33 +113,48 @@ export default function Home() {
   }, [])
 
   const openPixPaymentModal = async (invoice: any) => {
-    const cfg = pixConfig || {
-      pix_key: 'dev.prosperis@gmail.com',
-      pix_key_type: 'E-mail',
-      pix_receiver_name: 'PROSPERIS TECNOLOGIA',
-      pix_receiver_city: 'CACHOEIRA DO SUL',
-      pix_bank_name: 'Instituição Financeira',
-    }
-
-    const txId = `PROSPERIS${(invoice.reference_month || '').replace('-', '')}`
-    const brCode = buildPixCopyPasteCode({
-      pixKey: cfg.pix_key,
-      receiverName: cfg.pix_receiver_name,
-      receiverCity: cfg.pix_receiver_city,
-      amount: Number(invoice.amount || 0),
-      txId,
-    })
-
-    const qrData = await QRCode.toDataURL(brCode, {
-      width: 240,
-      margin: 2,
-      color: { dark: '#064e3b', light: '#ffffff' },
-    })
-
-    setPixCopyPaste(brCode)
-    setPixQrDataUrl(qrData)
-    setCopiedField('')
+    if (!accessToken) return
     setSelectedInvoiceForPix(invoice)
+    setPixLoading(true)
+    setPixQrDataUrl('')
+    setPixCopyPaste('')
+    setPixTicketUrl('')
+    setCopiedField('')
+
+    try {
+      const res = await fetch('/api/billing/pix', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ action: 'create_or_get', invoice_id: invoice.id }),
+      })
+
+      const json = await res.json()
+      if (!res.ok) {
+        alert(json.error || 'Erro ao gerar cobrança Pix.')
+        setSelectedInvoiceForPix(null)
+      } else if (json.alreadyPaid) {
+        alert('Esta mensalidade já consta como paga no Mercado Pago!')
+        await fetchUserInvoices(accessToken)
+        setSelectedInvoiceForPix(null)
+      } else {
+        setPixMode(json.mode || 'mercadopago')
+        setPixCopyPaste(json.qr_code || '')
+        setPixTicketUrl(json.ticket_url || '')
+        if (json.qr_code_base64) {
+          setPixQrDataUrl(`data:image/png;base64,${json.qr_code_base64}`)
+        } else if (json.qr_code_data_url) {
+          setPixQrDataUrl(json.qr_code_data_url)
+        }
+      }
+    } catch {
+      alert('Falha de comunicação ao gerar QR Code Pix.')
+      setSelectedInvoiceForPix(null)
+    } finally {
+      setPixLoading(false)
+    }
   }
 
   const handleCopyText = (text: string, fieldName: string) => {
@@ -147,23 +163,44 @@ export default function Home() {
     setTimeout(() => setCopiedField(''), 2500)
   }
 
-  const handleNotifyPayment = async () => {
+  const handleVerifyMercadoPagoPayment = async () => {
     if (!selectedInvoiceForPix || !accessToken) return
-    setNotifyingPaid(true)
-    const res = await fetch('/api/billing/invoices', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ invoice_id: selectedInvoiceForPix.id }),
-    })
-    if (res.ok) {
-      alert('Aviso de pagamento enviado com sucesso! A baixa será confirmada em breve.')
+    setCheckingPayment(true)
+
+    try {
+      if (pixMode === 'mercadopago') {
+        const res = await fetch('/api/billing/pix', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ action: 'check_status', invoice_id: selectedInvoiceForPix.id }),
+        })
+        const json = await res.json()
+        if (json.paid) {
+          alert('Pagamento confirmado pelo Mercado Pago! Sua mensalidade foi baixada automaticamente.')
+          await fetchUserInvoices(accessToken)
+          setSelectedInvoiceForPix(null)
+          return
+        }
+      }
+
+      // Se ainda estiver pendente ou em modo contingência, registra o aviso do cliente
+      await fetch('/api/billing/invoices', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ invoice_id: selectedInvoiceForPix.id }),
+      })
+
+      alert('O Mercado Pago ainda não acusou a compensação (pode levar alguns segundos). Registramos seu aviso!')
       await fetchUserInvoices(accessToken)
-      setSelectedInvoiceForPix(null)
+    } finally {
+      setCheckingPayment(false)
     }
-    setNotifyingPaid(false)
   }
 
   const fetchInventory = async (storeId: string, simId: string, currentLeadTime: number) => {
@@ -353,7 +390,7 @@ export default function Home() {
           </div>
         </header>
 
-        {/* Aviso de Mensalidade Liberada para Pagamento (até 5 dias após o vencimento) */}
+        {/* Aviso de Mensalidade Liberada para Pagamento */}
         {nextInvoice && (
           <div
             className={`rounded-2xl p-5 mb-8 border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 ${
@@ -384,12 +421,6 @@ export default function Home() {
                 (prazo limite até <span className="font-bold">{formatDateBR(graceLimitStr)}</span>).
                 {nextInvoice.notes ? ` (${nextInvoice.notes})` : ''}
               </p>
-
-              {nextInvoice.notified_paid_at && (
-                <p className="text-[11px] font-semibold text-emerald-800">
-                  Você já informou o pagamento Pix desta parcela. Aguardando confirmação financeira.
-                </p>
-              )}
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
@@ -572,7 +603,6 @@ export default function Home() {
         {/* SEÇÃO DE RESUMOS INTELIGENTES E RECOMENDAÇÕES DE COMPRA */}
         {prediction && items.length > 0 && (
           <div className="space-y-6">
-            {/* Bloco 1: Diagnóstico Estratégico da Predição */}
             <div className="bg-white rounded-2xl shadow-sm p-6 md:p-8 border border-gray-100">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4 pb-4 border-b border-gray-100">
                 <div>
@@ -600,9 +630,7 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Bloco 2: Cronograma Acionável em 3 Colunas */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Coluna 1: Comprar Primeiro (Hoje) */}
               <div className="bg-white rounded-2xl shadow-sm border border-red-200 overflow-hidden flex flex-col">
                 <div className="bg-red-600 text-white px-5 py-3.5 flex justify-between items-center">
                   <div>
@@ -643,7 +671,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Coluna 2: Programar Compra Esta Semana */}
               <div className="bg-white rounded-2xl shadow-sm border border-amber-200 overflow-hidden flex flex-col">
                 <div className="bg-amber-500 text-white px-5 py-3.5 flex justify-between items-center">
                   <div>
@@ -679,7 +706,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Coluna 3: Compra Futura & Itens Não Recomendados */}
               <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
                 <div className="bg-blue-950 text-white px-5 py-3.5 flex justify-between items-center">
                   <div>
@@ -730,14 +756,14 @@ export default function Home() {
         )}
       </div>
 
-      {/* Modal de Pagamento via Pix com QR Code e Informações */}
+      {/* Modal de Pagamento via Pix (Mercado Pago Oficial) */}
       {selectedInvoiceForPix && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 md:p-8 border border-gray-100 max-h-[92vh] overflow-y-auto">
             <div className="flex justify-between items-start mb-4">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-md">
-                  Pagamento Instantâneo Pix
+                <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-950 px-2.5 py-0.5 rounded-md">
+                  {pixMode === 'mercadopago' ? 'Pix Oficial Mercado Pago' : 'Pagamento Pix'}
                 </span>
                 <h2 className="text-lg font-extrabold text-gray-900 mt-1">
                   Mensalidade {formatMonthBR(selectedInvoiceForPix.reference_month)} — {selectedInvoiceForPix.plan_name}
@@ -770,89 +796,79 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="flex flex-col items-center justify-center bg-gray-50 rounded-2xl p-5 border border-gray-200 mb-5">
-              {pixQrDataUrl && (
-                <img
-                  src={pixQrDataUrl}
-                  alt="QR Code Pix"
-                  className="w-48 h-48 rounded-xl border border-gray-200 bg-white p-2 shadow-sm"
-                />
-              )}
-              <p className="text-[11px] text-gray-500 mt-3 text-center">
-                Abra o aplicativo do seu banco, escolha <span className="font-bold text-gray-700">Pagar com QR Code</span> e aponte a câmera acima.
-              </p>
-            </div>
-
-            <div className="space-y-2.5 text-xs bg-white border border-gray-200 rounded-xl p-4 mb-4">
-              <div className="flex justify-between items-center border-b border-gray-100 pb-2">
-                <span className="text-gray-500">Favorecido / Recebedor:</span>
-                <span className="font-bold text-gray-900">{pixConfig?.pix_receiver_name || 'PROSPERIS TECNOLOGIA'}</span>
+            {pixLoading ? (
+              <div className="py-12 text-center text-xs font-semibold text-blue-950">
+                Gerando QR Code oficial no Mercado Pago...
               </div>
-              <div className="flex justify-between items-center border-b border-gray-100 pb-2">
-                <span className="text-gray-500">Instituição / Banco:</span>
-                <span className="font-semibold text-gray-800">{pixConfig?.pix_bank_name || 'Instituição Financeira'}</span>
-              </div>
-              <div className="flex justify-between items-center border-b border-gray-100 pb-2">
-                <span className="text-gray-500">Cidade:</span>
-                <span className="font-semibold text-gray-800">{pixConfig?.pix_receiver_city || 'CACHOEIRA DO SUL'}</span>
-              </div>
-              <div className="flex justify-between items-center pt-0.5 gap-2">
-                <div>
-                  <span className="text-gray-500 block text-[11px]">
-                    Chave Pix ({pixConfig?.pix_key_type || 'E-mail'}):
-                  </span>
-                  <span className="font-mono font-bold text-emerald-900 break-all">
-                    {pixConfig?.pix_key || 'dev.prosperis@gmail.com'}
-                  </span>
+            ) : (
+              <>
+                <div className="flex flex-col items-center justify-center bg-gray-50 rounded-2xl p-5 border border-gray-200 mb-5">
+                  {pixQrDataUrl && (
+                    <img
+                      src={pixQrDataUrl}
+                      alt="QR Code Pix Mercado Pago"
+                      className="w-52 h-52 rounded-xl border border-gray-200 bg-white p-2 shadow-sm"
+                    />
+                  )}
+                  <p className="text-[11px] text-gray-500 mt-3 text-center">
+                    Abra o <span className="font-bold text-gray-700">aplicativo do seu banco</span>, entre na área{' '}
+                    <span className="font-bold text-gray-700">Pix &gt; Pagar com QR Code</span> e aponte a câmera acima.
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyText(pixConfig?.pix_key || 'dev.prosperis@gmail.com', 'key')}
-                  className="shrink-0 px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-[11px] cursor-pointer"
-                >
-                  {copiedField === 'key' ? 'Copiada!' : 'Copiar Chave'}
-                </button>
-              </div>
-            </div>
 
-            <div className="mb-6">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
-                Pix Copia e Cola
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={pixCopyPaste}
-                  className="flex-1 px-3 py-2.5 rounded-xl border border-gray-300 bg-gray-50 text-[11px] font-mono text-gray-700 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleCopyText(pixCopyPaste, 'brcode')}
-                  className="px-4 py-2.5 rounded-xl bg-blue-950 hover:bg-blue-900 text-white font-bold text-xs cursor-pointer shrink-0"
-                >
-                  {copiedField === 'brcode' ? 'Copiado!' : 'Copiar Código'}
-                </button>
-              </div>
-            </div>
+                <div className="mb-5">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                    Pix Copia e Cola
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={pixCopyPaste}
+                      className="flex-1 px-3 py-2.5 rounded-xl border border-gray-300 bg-gray-50 text-[11px] font-mono text-gray-700 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText(pixCopyPaste, 'brcode')}
+                      className="px-4 py-2.5 rounded-xl bg-blue-950 hover:bg-blue-900 text-white font-bold text-xs cursor-pointer shrink-0"
+                    >
+                      {copiedField === 'brcode' ? 'Copiado!' : 'Copiar Código'}
+                    </button>
+                  </div>
+                </div>
 
-            <div className="flex flex-col sm:flex-row gap-2 justify-end pt-3 border-t border-gray-100">
-              <button
-                type="button"
-                onClick={() => setSelectedInvoiceForPix(null)}
-                className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs cursor-pointer"
-              >
-                Fechar
-              </button>
-              <button
-                type="button"
-                disabled={notifyingPaid}
-                onClick={handleNotifyPayment}
-                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer shadow-sm"
-              >
-                {notifyingPaid ? 'A registrar...' : 'Já realizei o pagamento'}
-              </button>
-            </div>
+                {pixTicketUrl && (
+                  <div className="mb-5 text-center">
+                    <a
+                      href={pixTicketUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs font-bold text-blue-800 hover:underline"
+                    >
+                      Abrir tela oficial de pagamento do Mercado Pago
+                    </a>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2 justify-end pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedInvoiceForPix(null)}
+                    className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkingPayment}
+                    onClick={handleVerifyMercadoPagoPayment}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer shadow-sm"
+                  >
+                    {checkingPayment ? 'Verificando no Mercado Pago...' : 'Já paguei — Verificar agora'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

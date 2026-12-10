@@ -9,6 +9,9 @@ export default function AdminPlanosPagamentosPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
 
+  const [mpToken, setMpToken] = useState('')
+  const [mpConnected, setMpConnected] = useState(false)
+
   const [pixForm, setPixForm] = useState({
     pix_key_type: 'E-mail',
     pix_key: '',
@@ -41,6 +44,9 @@ export default function AdminPlanosPagamentosPage() {
       setSubscriptions(json.subscriptions || [])
       setPayments(json.payments || [])
       if (json.pix) {
+        const savedToken = json.pix.mp_access_token || ''
+        setMpToken(savedToken)
+        setMpConnected(Boolean(savedToken))
         setPixForm({
           pix_key_type: json.pix.pix_key_type || 'E-mail',
           pix_key: json.pix.pix_key || '',
@@ -57,6 +63,28 @@ export default function AdminPlanosPagamentosPage() {
     loadData()
   }, [])
 
+  const handleSaveMercadoPago = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    const res = await fetch('/api/admin/plans', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-password': getPass(),
+      },
+      body: JSON.stringify({ action: 'save_mercadopago', mp_access_token: mpToken }),
+    })
+    if (res.ok) {
+      alert(
+        mpToken.trim()
+          ? 'Conta Mercado Pago sincronizada! Todos os QR Codes Pix serão gerados oficialmente pelo Mercado Pago com baixa automática.'
+          : 'Token removido. O sistema voltará a usar a chave Pix estática.'
+      )
+      await loadData()
+    }
+    setSaving(false)
+  }
+
   const handleSavePix = async (e: React.FormEvent) => {
     e.preventDefault()
     setSaving(true)
@@ -69,7 +97,7 @@ export default function AdminPlanosPagamentosPage() {
       body: JSON.stringify({ action: 'save_pix', ...pixForm }),
     })
     if (res.ok) {
-      alert('Dados do Pix atualizados! Todos os QR Codes gerados para os clientes usarão esta chave.')
+      alert('Dados de reserva Pix atualizados!')
       await loadData()
     }
     setSaving(false)
@@ -132,17 +160,57 @@ export default function AdminPlanosPagamentosPage() {
       <div>
         <h1 className="text-2xl font-extrabold text-gray-900">Planos & Pagamentos</h1>
         <p className="text-xs text-gray-500 mt-1">
-          Configure sua chave Pix de recebimento, cadastre planos comerciais e acompanhe as assinaturas.
+          Sincronize sua conta Mercado Pago para gerar QR Codes Pix oficiais com baixa automática.
         </p>
       </div>
 
-      {/* Configuração de Recebimento via Pix */}
-      <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm p-6">
+      {/* Integração Oficial Mercado Pago */}
+      <div className="bg-white rounded-2xl border border-blue-200 shadow-sm p-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-extrabold text-blue-950">Integração Mercado Pago (QR Code Pix Oficial)</h2>
+              <span
+                className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${
+                  mpConnected ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {mpConnected ? 'Sincronizado' : 'Não Configurado'}
+              </span>
+            </div>
+            <p className="text-xs text-gray-500 mt-1">
+              Cole o seu <span className="font-semibold text-gray-700">Access Token de Produção</span> (começa com{' '}
+              <code className="bg-gray-100 px-1.5 py-0.5 rounded">APP_USR-...</code>) obtido em{' '}
+              <span className="font-semibold">mercadopago.com.br/developers</span>.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveMercadoPago} className="flex flex-col md:flex-row gap-3 text-xs items-end">
+          <div className="flex-1 w-full">
+            <label className="font-bold text-gray-700 block mb-1">Access Token de Produção (Mercado Pago)</label>
+            <input
+              type="password"
+              value={mpToken}
+              onChange={(e) => setMpToken(e.target.value)}
+              placeholder="APP_USR-0000000000000000-000000-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-000000000"
+              className="w-full px-3 py-2.5 rounded-xl border border-gray-300 font-mono"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 px-6 rounded-xl cursor-pointer shadow-sm shrink-0"
+          >
+            {saving ? 'A salvar...' : 'Sincronizar Mercado Pago'}
+          </button>
+        </form>
+      </div>
+
+      {/* Configuração de Reserva (Pix Estático) */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
         <div className="mb-4">
-          <h2 className="text-base font-extrabold text-emerald-950">Configuração de Recebimento via Pix (QR Code do Cliente)</h2>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Estes dados são usados automaticamente para gerar o QR Code e o código Pix Copia e Cola no painel dos clientes.
-          </p>
+          <h2 className="text-sm font-extrabold text-gray-800">Chave Pix de Contingência (Caso o Mercado Pago esteja sem token)</h2>
         </div>
 
         <form onSubmit={handleSavePix} className="grid grid-cols-1 md:grid-cols-6 gap-3 text-xs items-end">
@@ -164,7 +232,6 @@ export default function AdminPlanosPagamentosPage() {
           <div className="md:col-span-2">
             <label className="font-bold text-gray-700 block mb-1">Chave Pix</label>
             <input
-              required
               type="text"
               value={pixForm.pix_key}
               onChange={(e) => setPixForm({ ...pixForm, pix_key: e.target.value })}
@@ -176,7 +243,6 @@ export default function AdminPlanosPagamentosPage() {
           <div>
             <label className="font-bold text-gray-700 block mb-1">Nome do Recebedor</label>
             <input
-              required
               type="text"
               maxLength={25}
               value={pixForm.pix_receiver_name}
@@ -187,12 +253,12 @@ export default function AdminPlanosPagamentosPage() {
           </div>
 
           <div>
-            <label className="font-bold text-gray-700 block mb-1">Banco / Instituição</label>
+            <label className="font-bold text-gray-700 block mb-1">Banco</label>
             <input
               type="text"
               value={pixForm.pix_bank_name}
               onChange={(e) => setPixForm({ ...pixForm, pix_bank_name: e.target.value })}
-              placeholder="Ex: Nubank / Mercado Pago"
+              placeholder="Mercado Pago"
               className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
             />
           </div>
@@ -200,7 +266,6 @@ export default function AdminPlanosPagamentosPage() {
           <div>
             <label className="font-bold text-gray-700 block mb-1">Cidade</label>
             <input
-              required
               type="text"
               maxLength={15}
               value={pixForm.pix_receiver_city}
@@ -214,9 +279,9 @@ export default function AdminPlanosPagamentosPage() {
             <button
               type="submit"
               disabled={saving}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 px-6 rounded-xl cursor-pointer shadow-sm"
+              className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 px-5 rounded-xl cursor-pointer"
             >
-              {saving ? 'A guardar...' : 'Salvar Dados do Pix'}
+              Salvar Dados de Contingência
             </button>
           </div>
         </form>
