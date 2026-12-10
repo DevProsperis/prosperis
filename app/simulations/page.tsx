@@ -4,32 +4,49 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 
 export default function SimulationsPage() {
-  const [accessToken, setAccessToken] = useState<string>('')
+  const [token, setToken] = useState<string>('')
+  const [store, setStore] = useState<any>(null)
   const [simulations, setSimulations] = useState<any[]>([])
+  const [planInfo, setPlanInfo] = useState<any>(null)
+  const [isBlocked, setIsBlocked] = useState(false)
   const [loading, setLoading] = useState(true)
+
   const [title, setTitle] = useState('')
   const [creating, setCreating] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchSimulations = async () => {
       const { data: { session } } = await supabase.auth.getSession()
-      if (!session?.access_token) {
+      if (!session?.user) {
         window.location.href = '/'
         return
       }
+      setToken(session.access_token)
 
-      setAccessToken(session.access_token)
-
-      const res = await fetch(`/api/simulations?t=${Date.now()}`, {
+      const accRes = await fetch(`/api/account?t=${Date.now()}`, {
         cache: 'no-store',
         headers: { Authorization: `Bearer ${session.access_token}` },
       })
 
-      const json = await res.json()
-      if (res.ok) {
-        setSimulations(json.simulations || [])
-      } else {
-        alert(`Erro ao carregar simulações: ${json.error}`)
+      if (accRes.ok) {
+        const accJson = await accRes.json()
+        if (accJson.access?.isBlocked) {
+          setIsBlocked(true)
+          setLoading(false)
+          return
+        }
+        setPlanInfo(accJson.plan)
+        if (accJson.store) {
+          setStore(accJson.store)
+          const { data: simData } = await supabase
+            .from('inventory_simulations')
+            .select('*')
+            .eq('store_id', accJson.store.id)
+            .order('created_at', { ascending: false })
+
+          if (simData) setSimulations(simData)
+        }
       }
       setLoading(false)
     }
@@ -37,39 +54,103 @@ export default function SimulationsPage() {
     fetchSimulations()
   }, [])
 
+  const maxSims = Number(planInfo?.max_simulations || 24)
+  const limitReached = simulations.length >= maxSims
+
   const handleCreateSimulation = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!title.trim()) return
+    if (!store || !title) return
+    if (limitReached) {
+      alert(`Você atingiu o limite de ${maxSims} simulações do seu plano (${planInfo?.name || 'Starter'}). Exclua uma simulação antiga ou solicite upgrade.`)
+      return
+    }
     setCreating(true)
 
-    try {
-      const res = await fetch('/api/simulations', {
+    const { data, error } = await supabase
+      .from('inventory_simulations')
+      .insert([{ store_id: store.id, title, period_days: 15 }])
+      .select()
+      .single()
+
+    if (error) {
+      alert(`Erro ao criar simulação: ${error.message}`)
+    } else if (data) {
+      setSimulations([data, ...simulations])
+      setTitle('')
+      await fetch('/api/usage/log', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ title: title.trim(), period_days: 15 }),
+        body: JSON.stringify({
+          store_id: store.id,
+          action_type: 'create_simulation',
+          details: `Nova simulação quinzenal criada: ${data.title}`,
+        }),
       })
+    }
+    setCreating(false)
+  }
 
-      const json = await res.json()
-      if (!res.ok) {
-        alert(`Erro ao criar simulação: ${json.error}`)
-      } else if (json.simulation) {
-        setSimulations((prev) => [json.simulation, ...prev])
-        setTitle('')
+  const handleDeleteSimulation = async (sim: any) => {
+    if (!store) return
+    if (!confirm(`Deseja excluir a simulação "${sim.title}" e todos os produtos e vendas importados nela?`)) return
+
+    setDeletingId(sim.id)
+    try {
+      const { data: prods } = await supabase
+        .from('products')
+        .select('id')
+        .eq('store_id', store.id)
+        .eq('simulation_id', sim.id)
+
+      const prodIds = (prods || []).map((p: any) => p.id)
+      if (prodIds.length > 0) {
+        await supabase.from('sales_history').delete().in('product_id', prodIds)
+        await supabase.from('products').delete().in('id', prodIds)
       }
-    } catch (err: any) {
-      alert(`Falha de conexão: ${err.message}`)
+
+      await supabase.from('inventory_simulations').delete().eq('id', sim.id)
+      setSimulations((prev) => prev.filter((s) => s.id !== sim.id))
+
+      await fetch('/api/usage/log', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          store_id: store.id,
+          action_type: 'delete_simulation',
+          details: `Simulação excluída: ${sim.title}`,
+        }),
+      })
     } finally {
-      setCreating(false)
+      setDeletingId(null)
     }
   }
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#F8F9FA] flex justify-center items-center text-emerald-900 font-semibold">
+      <main className="min-h-screen bg-[#F8F9FA] flex justify-center items-center text-emerald-900 font-semibold text-sm">
         A carregar simulações...
+      </main>
+    )
+  }
+
+  if (isBlocked) {
+    return (
+      <main className="min-h-screen bg-[#F8F9FA] flex flex-col justify-center items-center p-6">
+        <div className="bg-white rounded-2xl border border-red-200 p-8 max-w-md text-center shadow-sm">
+          <h1 className="text-lg font-extrabold text-red-700 mb-2">Acesso Suspenso por Pendência Financeira</h1>
+          <p className="text-xs text-gray-600 mb-6">
+            Regularize sua mensalidade vencida no painel inicial para liberar novas análises.
+          </p>
+          <a href="/" className="bg-emerald-700 text-white font-semibold py-2.5 px-5 rounded-xl text-xs">
+            Ir para Pagamento Pix
+          </a>
+        </div>
       </main>
     )
   }
@@ -77,11 +158,14 @@ export default function SimulationsPage() {
   return (
     <main className="min-h-screen bg-[#F8F9FA] p-8 text-[#1A1A1A]">
       <div className="max-w-5xl mx-auto">
-        <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex justify-between items-center mb-8">
+        <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <div>
-            <h1 className="text-xl font-extrabold text-emerald-900">Histórico de Simulações Quinzenais (15d)</h1>
+            <h1 className="text-xl font-extrabold text-emerald-900">Histórico de Simulações e Análises (15d)</h1>
             <p className="text-xs text-gray-500 mt-1">
-              Cada simulação isola estoque e vendas de um período específico.
+              Utilização do plano {planInfo?.name || 'Starter'}:{' '}
+              <span className="font-bold text-gray-800">
+                {simulations.length} / {maxSims} simulações
+              </span>
             </p>
           </div>
           <a
@@ -94,21 +178,27 @@ export default function SimulationsPage() {
 
         <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100 mb-8">
           <h3 className="text-base font-bold text-gray-800 mb-4">Iniciar Nova Análise Quinzenal</h3>
-          <form onSubmit={handleCreateSimulation} className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-center">
+          {limitReached && (
+            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+              Limite de {maxSims} simulações atingido no plano atual. Exclua uma análise anterior para criar uma nova.
+            </div>
+          )}
+          <form onSubmit={handleCreateSimulation} className="flex flex-col sm:flex-row gap-4 items-center">
             <input
               type="text"
               required
+              disabled={limitReached}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ex: Início de Dezembro"
-              className="flex-1 px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none"
+              placeholder="Ex: Análise Quinzenal - 1ª Quinzena Dezembro"
+              className="flex-1 w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none disabled:bg-gray-100"
             />
             <button
               type="submit"
-              disabled={creating}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-6 rounded-xl text-sm transition-all shadow-md cursor-pointer disabled:opacity-50"
+              disabled={creating || limitReached}
+              className="w-full sm:w-auto bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-6 rounded-xl text-sm transition-all shadow-md cursor-pointer disabled:opacity-50"
             >
-              {creating ? 'A criar...' : 'Criar Simulação'}
+              {creating ? 'A criar...' : 'Criar Nova Simulação'}
             </button>
           </form>
         </div>
@@ -117,7 +207,7 @@ export default function SimulationsPage() {
           <h3 className="text-base font-bold text-gray-800 mb-4">Simulações Guardadas</h3>
           {simulations.length === 0 ? (
             <div className="text-center py-12">
-              <p className="text-sm text-gray-500">Nenhuma simulação criada ainda.</p>
+              <p className="text-sm text-gray-500">Ainda não existem simulações criadas para esta loja.</p>
             </div>
           ) : (
             <div className="space-y-4">
@@ -132,12 +222,22 @@ export default function SimulationsPage() {
                       Criado em: {new Date(sim.created_at).toLocaleDateString()} • Período: {sim.period_days} dias
                     </p>
                   </div>
-                  <a
-                    href={`/import?sim_id=${sim.id}`}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-4 rounded-xl text-xs shadow-sm transition-all"
-                  >
-                    Importar Planilhas
-                  </a>
+                  <div className="flex gap-2">
+                    <a
+                      href={`/import?sim_id=${sim.id}`}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-4 rounded-xl text-xs shadow-sm transition-all"
+                    >
+                      Importar Planilhas
+                    </a>
+                    <button
+                      type="button"
+                      disabled={deletingId === sim.id}
+                      onClick={() => handleDeleteSimulation(sim)}
+                      className="bg-red-50 hover:bg-red-100 text-red-700 font-semibold py-2 px-3.5 rounded-xl text-xs cursor-pointer"
+                    >
+                      {deletingId === sim.id ? 'Excluindo...' : 'Excluir'}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

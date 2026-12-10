@@ -5,8 +5,12 @@ import { supabase } from '../../lib/supabase'
 import * as XLSX from 'xlsx'
 
 export default function ImportPage() {
+  const [token, setToken] = useState<string>('')
   const [store, setStore] = useState<any>(null)
   const [simId, setSimId] = useState<string | null>(null)
+  const [planInfo, setPlanInfo] = useState<any>(null)
+  const [currentProductsCount, setCurrentProductsCount] = useState<number>(0)
+  const [isBlocked, setIsBlocked] = useState(false)
   const [loading, setLoading] = useState(true)
   const [processing, setProcessing] = useState(false)
 
@@ -22,13 +26,27 @@ export default function ImportPage() {
 
     const fetchStore = async () => {
       const { data: { session } } = await supabase.auth.getSession()
-      if (session?.user) {
-        const { data: storeData } = await supabase
-          .from('stores')
-          .select('*')
-          .eq('user_id', session.user.id)
-          .order('created_at', { ascending: false }).limit(1).maybeSingle()
-        if (storeData) setStore(storeData)
+      if (!session?.user) {
+        window.location.href = '/'
+        return
+      }
+      setToken(session.access_token)
+
+      const accRes = await fetch(`/api/account?t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+
+      if (accRes.ok) {
+        const accJson = await accRes.json()
+        if (accJson.access?.isBlocked) {
+          setIsBlocked(true)
+          setLoading(false)
+          return
+        }
+        setStore(accJson.store)
+        setPlanInfo(accJson.plan)
+        setCurrentProductsCount(Number(accJson.usage?.products || 0))
       }
       setLoading(false)
     }
@@ -65,6 +83,15 @@ export default function ImportPage() {
       alert('Carregue pelo menos um ficheiro de estoque ou vendas.')
       return
     }
+
+    const maxProducts = Number(planInfo?.max_products || 500)
+    if (currentProductsCount + stockData.length > maxProducts) {
+      alert(
+        `Limite do plano ${planInfo?.name || 'Starter'} excedido: você possui ${currentProductsCount} SKUs e está tentando importar mais ${stockData.length} (limite máximo: ${maxProducts}).`
+      )
+      return
+    }
+
     setProcessing(true)
 
     try {
@@ -94,11 +121,19 @@ export default function ImportPage() {
             .update({ current_stock, selling_price, name, category, batch_number, expiration_date })
             .eq('id', existing.id)
         } else {
-          await supabase.from('products').insert([{
-            store_id: store.id,
-            simulation_id: simId || null,
-            sku, name, category, current_stock, selling_price, batch_number, expiration_date
-          }])
+          await supabase.from('products').insert([
+            {
+              store_id: store.id,
+              simulation_id: simId || null,
+              sku,
+              name,
+              category,
+              current_stock,
+              selling_price,
+              batch_number,
+              expiration_date,
+            },
+          ])
         }
         stockCount++
       }
@@ -123,22 +158,53 @@ export default function ImportPage() {
         if (!productId) {
           const { data: newProd } = await supabase
             .from('products')
-            .insert([{ store_id: store.id, simulation_id: simId || null, sku, name, category, current_stock: 0, selling_price: 0 }])
+            .insert([
+              {
+                store_id: store.id,
+                simulation_id: simId || null,
+                sku,
+                name,
+                category,
+                current_stock: 0,
+                selling_price: 0,
+              },
+            ])
             .select()
-            .order('created_at', { ascending: false }).limit(1).maybeSingle()
+            .single()
           productId = newProd?.id
         }
 
         if (productId) {
-          await supabase.from('sales_history').insert([{
-            store_id: store.id, product_id: productId, quantity_sold, sale_date, total_amount
-          }])
+          await supabase.from('sales_history').insert([
+            {
+              store_id: store.id,
+              product_id: productId,
+              quantity_sold,
+              sale_date,
+              total_amount,
+            },
+          ])
           salesCount++
         }
       }
 
+      await fetch('/api/usage/log', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          store_id: store.id,
+          action_type: 'import_spreadsheets',
+          details: `Importação concluída: ${stockCount} itens de estoque e ${salesCount} vendas`,
+        }),
+      })
+
       setImportSummary(`Sucesso! ${stockCount} itens de estoque e ${salesCount} registos de vendas gravados. A redirecionar...`)
-      setTimeout(() => { window.location.href = '/' }, 1500)
+      setTimeout(() => {
+        window.location.href = '/'
+      }, 1500)
     } catch (err: any) {
       alert(`Erro na importação: ${err.message}`)
       setProcessing(false)
@@ -146,16 +212,41 @@ export default function ImportPage() {
   }
 
   if (loading) {
-    return <main className="min-h-screen flex justify-center items-center text-emerald-900 font-semibold">A carregar...</main>
+    return (
+      <main className="min-h-screen bg-[#F8F9FA] flex justify-center items-center text-emerald-900 font-semibold text-sm">
+        A carregar...
+      </main>
+    )
+  }
+
+  if (isBlocked) {
+    return (
+      <main className="min-h-screen bg-[#F8F9FA] flex flex-col justify-center items-center p-6">
+        <div className="bg-white rounded-2xl border border-red-200 p-8 max-w-md text-center shadow-sm">
+          <h1 className="text-lg font-extrabold text-red-700 mb-2">Acesso Suspenso por Pendência Financeira</h1>
+          <p className="text-xs text-gray-600 mb-6">
+            Regularize sua mensalidade vencida no painel inicial para liberar novas importações.
+          </p>
+          <a href="/" className="bg-emerald-700 text-white font-semibold py-2.5 px-5 rounded-xl text-xs">
+            Ir para Pagamento Pix
+          </a>
+        </div>
+      </main>
+    )
   }
 
   return (
-    <main className="min-h-screen p-8">
+    <main className="min-h-screen bg-[#F8F9FA] p-8 text-[#1A1A1A]">
       <div className="max-w-5xl mx-auto">
-        <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex justify-between items-center mb-8">
+        <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <div>
             <h1 className="text-xl font-extrabold text-emerald-900">Importação de Estoque e Vendas</h1>
-            <p className="text-xs text-gray-500 mt-1">Carregue os ficheiros separados para a simulação quinzenal.</p>
+            <p className="text-xs text-gray-500 mt-1">
+              Capacidade do plano {planInfo?.name || 'Starter'}:{' '}
+              <span className="font-bold text-gray-800">
+                {currentProductsCount} / {planInfo?.max_products || 500} SKUs utilizados
+              </span>
+            </p>
           </div>
           <a href="/" className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 px-4 rounded-xl text-xs">
             Voltar ao Dashboard

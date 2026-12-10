@@ -1,0 +1,199 @@
+import { NextResponse } from 'next/server'
+import { getSupabaseAdmin } from '../../../lib/supabaseAdmin'
+
+export const dynamic = 'force-dynamic'
+
+function addDaysStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + days))
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`
+}
+
+export async function GET(req: Request) {
+  try {
+    const authHeader = req.headers.get('authorization') || ''
+    const token = authHeader.replace('Bearer ', '').trim()
+    if (!token) return NextResponse.json({ error: 'Não autenticado' }, { status: 401 })
+
+    const admin = getSupabaseAdmin()
+    const { data: { user }, error: userErr } = await admin.auth.getUser(token)
+    if (userErr || !user) return NextResponse.json({ error: 'Sessão inválida' }, { status: 401 })
+
+    const { data: profile } = await admin.from('profiles').select('*').eq('id', user.id).maybeSingle()
+
+    let store = null
+    if (profile?.store_id) {
+      const { data: s } = await admin.from('stores').select('*').eq('id', profile.store_id).maybeSingle()
+      store = s
+    }
+    if (!store) {
+      const { data: s } = await admin
+        .from('stores')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      store = s
+    }
+
+    if (!store) {
+      return NextResponse.json({
+        user: { id: user.id, email: user.email, full_name: user.user_metadata?.full_name || '' },
+        profile: profile || null,
+        store: null,
+        subscription: null,
+        plan: { name: 'Starter', max_products: 500, max_simulations: 12 },
+        usage: { products: 0, simulations: 0 },
+        access: { isBlocked: false, reason: '' },
+      })
+    }
+
+    const [
+      { data: subscription },
+      { data: plans },
+      { data: invoices },
+      { count: productsCount },
+      { count: simulationsCount },
+    ] = await Promise.all([
+      admin.from('subscriptions').select('*').eq('store_id', store.id).maybeSingle(),
+      admin.from('plans').select('*'),
+      admin
+        .from('payment_transactions')
+        .select('*')
+        .eq('store_id', store.id)
+        .eq('status', 'open')
+        .order('due_date', { ascending: true }),
+      admin.from('products').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
+      admin.from('inventory_simulations').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
+    ])
+
+    const matchedPlan =
+      (plans || []).find((p: any) => p.id === subscription?.plan_id) ||
+      (plans || []).find((p: any) => p.name === subscription?.plan_name) || {
+        name: subscription?.plan_name || 'Starter',
+        max_products: 500,
+        max_simulations: 12,
+      }
+
+    // Verifica bloqueio administrativo ou inadimplência > 5 dias após vencimento
+    const todayStr = new Date().toISOString().split('T')[0]
+    const overdueInvoice = (invoices || []).find((inv: any) => {
+      if (!inv.due_date) return false
+      const graceEnd = addDaysStr(inv.due_date, 5)
+      return todayStr > graceEnd
+    })
+
+    let isBlocked = false
+    let blockReason = ''
+
+    if (user.banned_until || profile?.status === 'blocked') {
+      isBlocked = true
+      blockReason = 'Conta suspensa pelo administrador do sistema.'
+    } else if (subscription?.status === 'canceled') {
+      isBlocked = true
+      blockReason = 'Assinatura cancelada. Regularize sua situação para reativar o painel.'
+    } else if (overdueInvoice) {
+      isBlocked = true
+      blockReason = `Mensalidade referente a ${overdueInvoice.reference_month} vencida há mais de 5 dias.`
+    }
+
+    return NextResponse.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        full_name: profile?.full_name || user.user_metadata?.full_name || '',
+      },
+      profile: profile || null,
+      store,
+      subscription: subscription || null,
+      plan: {
+        name: matchedPlan.name,
+        max_products: Number(matchedPlan.max_products || 500),
+        max_simulations: Number(matchedPlan.max_simulations || 12),
+      },
+      usage: {
+        products: productsCount || 0,
+        simulations: simulationsCount || 0,
+      },
+      access: {
+        isBlocked,
+        reason: blockReason,
+        overdueInvoice: overdueInvoice || null,
+      },
+    })
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 })
+  }
+}
+
+export async function PATCH(req: Request) {
+  try {
+    const authHeader = req.headers.get('authorization') || ''
+    const token = authHeader.replace('Bearer ', '').trim()
+    if (!token) return NextResponse.json({ error: 'Não autenticado' }, { status: 401 })
+
+    const admin = getSupabaseAdmin()
+    const { data: { user }, error: userErr } = await admin.auth.getUser(token)
+    if (userErr || !user) return NextResponse.json({ error: 'Sessão inválida' }, { status: 401 })
+
+    const body = await req.json()
+    const { full_name, cpf, phone, store } = body
+
+    await admin.auth.admin.updateUserById(user.id, {
+      user_metadata: { full_name },
+    })
+
+    if (store?.id) {
+      const { error: stErr } = await admin
+        .from('stores')
+        .update({
+          name: store.name,
+          cnpj: store.cnpj,
+          phone_whatsapp: store.phone_whatsapp || '',
+          zip_code: store.zip_code || '',
+          street: store.street || '',
+          street_number: store.street_number || '',
+          neighborhood: store.neighborhood || '',
+          city: store.city || '',
+          state_uf: (store.state_uf || '').toUpperCase(),
+        })
+        .eq('id', store.id)
+        .eq('user_id', user.id)
+
+      if (stErr) {
+        const msg = stErr.message.includes('stores_cnpj_key')
+          ? 'Este CNPJ já está vinculado a outra conta.'
+          : stErr.message
+        return NextResponse.json({ error: msg }, { status: 400 })
+      }
+    }
+
+    await admin.from('profiles').upsert([
+      {
+        id: user.id,
+        store_id: store?.id || null,
+        full_name,
+        email: user.email,
+        cpf: cpf || '',
+        phone: phone || '',
+        last_seen_at: new Date().toISOString(),
+      },
+    ])
+
+    if (store?.id) {
+      await admin.from('usage_logs').insert([
+        {
+          store_id: store.id,
+          user_id: user.id,
+          action_type: 'profile_updated',
+          details: 'Dados cadastrais e da loja atualizados pelo próprio usuário',
+        },
+      ])
+    }
+
+    return NextResponse.json({ success: true })
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 })
+  }
+}

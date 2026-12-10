@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildInventoryPrediction, PredictionSummary } from '../lib/prediction'
+import { formatCEP, formatCNPJ, formatCPF, formatPhone } from '../lib/masks'
 import * as XLSX from 'xlsx'
 
 function addDaysToDateStr(dateStr: string, days: number): string {
@@ -37,9 +38,13 @@ export default function Home() {
   const [loading, setLoading] = useState(true)
   const [leadTime, setLeadTime] = useState<number>(5)
 
+  // Estado de Bloqueio Financeiro / Administrativo
+  const [isBlocked, setIsBlocked] = useState(false)
+  const [blockReason, setBlockReason] = useState('')
+  const [planName, setPlanName] = useState('Starter')
+
   // Mensalidades e Pix Mercado Pago
   const [openInvoices, setOpenInvoices] = useState<any[]>([])
-  const [pixConfig, setPixConfig] = useState<any>(null)
   const [selectedInvoiceForPix, setSelectedInvoiceForPix] = useState<any>(null)
   const [pixLoading, setPixLoading] = useState(false)
   const [pixMode, setPixMode] = useState<'mercadopago' | 'static'>('mercadopago')
@@ -49,29 +54,55 @@ export default function Home() {
   const [copiedField, setCopiedField] = useState<string>('')
   const [checkingPayment, setCheckingPayment] = useState(false)
 
+  // Login
   const [email, setEmail] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const [message, setMessage] = useState('')
 
-  const [storeName, setStoreName] = useState('')
-  const [cnpj, setCnpj] = useState('')
-  const [city, setCity] = useState('')
+  // Auto-cadastro completo
+  const [onboardingForm, setOnboardingForm] = useState({
+    full_name: '',
+    cpf: '',
+    phone: '',
+    store_name: '',
+    cnpj: '',
+    zip_code: '',
+    street: '',
+    street_number: '',
+    neighborhood: '',
+    city: '',
+    state_uf: '',
+  })
   const [savingStore, setSavingStore] = useState(false)
 
-  const fetchUserInvoices = async (token: string) => {
+  const fetchAccountAndInvoices = async (token: string) => {
     try {
-      const res = await fetch(`/api/billing/invoices?t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (res.ok) {
-        const json = await res.json()
+      const [invRes, accRes] = await Promise.all([
+        fetch(`/api/billing/invoices?t=${Date.now()}`, {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(`/api/account?t=${Date.now()}`, {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ])
+
+      if (invRes.ok) {
+        const json = await invRes.json()
         const opens = (json.invoices || []).filter((inv: any) => inv.status === 'open')
         setOpenInvoices(opens)
-        setPixConfig(json.pix || null)
+      }
+
+      if (accRes.ok) {
+        const accJson = await accRes.json()
+        setIsBlocked(Boolean(accJson.access?.isBlocked))
+        setBlockReason(accJson.access?.reason || '')
+        if (accJson.plan?.name) setPlanName(accJson.plan.name)
+        if (accJson.store) setStore(accJson.store)
       }
     } catch {
-      // ignora erro de rede pontual
+      // ignora falha pontual
     }
   }
 
@@ -83,34 +114,74 @@ export default function Home() {
       if (session?.user) {
         setUser(session.user)
         setAccessToken(session.access_token)
+        setOnboardingForm((prev) => ({
+          ...prev,
+          full_name: session.user.user_metadata?.full_name || '',
+        }))
 
-        const { data: storeData } = await supabase
-          .from('stores')
-          .select('*')
-          .eq('user_id', session.user.id)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle()
+        const accRes = await fetch(`/api/account?t=${Date.now()}`, {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        })
 
-        if (storeData) {
-          setStore(storeData)
+        let resolvedStore = null
+        if (accRes.ok) {
+          const accJson = await accRes.json()
+          resolvedStore = accJson.store
+          setIsBlocked(Boolean(accJson.access?.isBlocked))
+          setBlockReason(accJson.access?.reason || '')
+          if (accJson.plan?.name) setPlanName(accJson.plan.name)
+        }
+
+        if (resolvedStore) {
+          setStore(resolvedStore)
           const { data: simData } = await supabase
             .from('inventory_simulations')
             .select('*')
-            .eq('store_id', storeData.id)
+            .eq('store_id', resolvedStore.id)
             .order('created_at', { ascending: false })
 
           if (simData) setSimulations(simData)
-          await Promise.all([
-            fetchInventory(storeData.id, 'all', leadTime),
-            fetchUserInvoices(session.access_token),
-          ])
+
+          const invRes = await fetch(`/api/billing/invoices?t=${Date.now()}`, {
+            cache: 'no-store',
+            headers: { Authorization: `Bearer ${session.access_token}` },
+          })
+          if (invRes.ok) {
+            const invJson = await invRes.json()
+            setOpenInvoices((invJson.invoices || []).filter((inv: any) => inv.status === 'open'))
+          }
+
+          await fetchInventory(resolvedStore.id, 'all', leadTime)
         }
       }
       setLoading(false)
     }
     checkAuthAndData()
   }, [])
+
+  const handleOnboardingCep = async (raw: string) => {
+    const formatted = formatCEP(raw)
+    setOnboardingForm((prev) => ({ ...prev, zip_code: formatted }))
+    const digits = raw.replace(/\D/g, '')
+    if (digits.length === 8) {
+      try {
+        const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`)
+        const addr = await res.json()
+        if (!addr.erro) {
+          setOnboardingForm((prev) => ({
+            ...prev,
+            street: addr.logradouro || prev.street,
+            neighborhood: addr.bairro || prev.neighborhood,
+            city: addr.localidade || prev.city,
+            state_uf: (addr.uf || prev.state_uf).toUpperCase(),
+          }))
+        }
+      } catch {
+        // segue preenchimento manual
+      }
+    }
+  }
 
   const openPixPaymentModal = async (invoice: any) => {
     if (!accessToken) return
@@ -137,7 +208,7 @@ export default function Home() {
         setSelectedInvoiceForPix(null)
       } else if (json.alreadyPaid) {
         alert('Esta mensalidade já consta como paga no Mercado Pago!')
-        await fetchUserInvoices(accessToken)
+        await fetchAccountAndInvoices(accessToken)
         setSelectedInvoiceForPix(null)
       } else {
         setPixMode(json.mode || 'mercadopago')
@@ -179,14 +250,14 @@ export default function Home() {
         })
         const json = await res.json()
         if (json.paid) {
-          alert('Pagamento confirmado pelo Mercado Pago! Sua mensalidade foi baixada automaticamente.')
-          await fetchUserInvoices(accessToken)
+          alert('Pagamento confirmado pelo Mercado Pago! Seu acesso está totalmente liberado.')
+          await fetchAccountAndInvoices(accessToken)
+          if (store) await fetchInventory(store.id, selectedSimId, leadTime)
           setSelectedInvoiceForPix(null)
           return
         }
       }
 
-      // Se ainda estiver pendente ou em modo contingência, registra o aviso do cliente
       await fetch('/api/billing/invoices', {
         method: 'POST',
         headers: {
@@ -197,7 +268,7 @@ export default function Home() {
       })
 
       alert('O Mercado Pago ainda não acusou a compensação (pode levar alguns segundos). Registramos seu aviso!')
-      await fetchUserInvoices(accessToken)
+      await fetchAccountAndInvoices(accessToken)
     } finally {
       setCheckingPayment(false)
     }
@@ -237,7 +308,7 @@ export default function Home() {
     }
   }
 
-  const handleExportReport = () => {
+  const handleExportReport = async () => {
     const items = prediction?.items || []
     if (items.length === 0) return alert('Não existem dados para exportar.')
     const reportData = items.map((item) => ({
@@ -262,6 +333,21 @@ export default function Home() {
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Plano de Compras')
     XLSX.writeFile(wb, `Plano_Compras_${store?.name || 'Prosperis'}.xlsx`)
+
+    if (store && accessToken) {
+      await fetch('/api/usage/log', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          store_id: store.id,
+          action_type: 'export_excel',
+          details: `Exportação do plano de compras (${items.length} produtos)`,
+        }),
+      })
+    }
   }
 
   const handleEmailLogin = async (e: React.FormEvent) => {
@@ -284,14 +370,25 @@ export default function Home() {
 
   const handleCreateStore = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!accessToken) return
     setSavingStore(true)
-    const { data, error } = await supabase
-      .from('stores')
-      .insert([{ name: storeName, cnpj, city, user_id: user.id }])
-      .select()
-      .single()
-    if (error) alert(`Erro: ${error.message}`)
-    else if (data) setStore(data)
+
+    const res = await fetch('/api/onboarding', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(onboardingForm),
+    })
+
+    const json = await res.json()
+    if (!res.ok) {
+      alert(`Erro: ${json.error}`)
+    } else if (json.store) {
+      setStore(json.store)
+      await fetchAccountAndInvoices(accessToken)
+    }
     setSavingStore(false)
   }
 
@@ -302,55 +399,286 @@ export default function Home() {
   }
 
   if (loading) {
-    return <main className="min-h-screen flex justify-center items-center text-emerald-900 font-semibold">A carregar o Prosperis...</main>
-  }
-
-  if (!user) {
     return (
-      <main className="min-h-screen flex flex-col justify-center items-center p-6">
-        <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
-          <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-xl bg-emerald-600 text-white font-bold text-2xl mb-3">P</div>
-            <h1 className="text-3xl font-extrabold text-emerald-900">Prosperis</h1>
-            <p className="text-sm text-gray-500 mt-1">Gestão preditiva inteligente para o seu negócio</p>
-          </div>
-          {message && <div className="mb-4 p-3 text-sm bg-emerald-50 text-emerald-800 rounded-lg text-center">{message}</div>}
-          <button onClick={handleGoogleLogin} type="button" className="w-full bg-white border border-gray-300 rounded-xl py-3 px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50 mb-6 cursor-pointer">
-            Entrar com a Conta Google
-          </button>
-          <form onSubmit={handleEmailLogin} className="space-y-4">
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail profissional" className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none" />
-            <button type="submit" disabled={authLoading} className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-4 rounded-xl text-sm cursor-pointer">
-              {authLoading ? 'A enviar...' : 'Receber Código de Acesso'}
-            </button>
-          </form>
-
-          <div className="mt-6 pt-5 border-t border-gray-100 flex justify-center">
-            <a
-              href="/admin"
-              className="w-full text-center bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all"
-            >
-              Central Admin
-            </a>
-          </div>
-        </div>
+      <main className="min-h-screen flex justify-center items-center text-emerald-900 font-semibold text-sm">
+        A carregar o Prosperis...
       </main>
     )
   }
 
+  // TELA INICIAL PÚBLICA (INDEXÁVEL PELO GOOGLE) + ACESSO
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-[#F8F9FA] text-[#1A1A1A] flex flex-col justify-between">
+        <header className="bg-white border-b border-gray-200">
+          <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-700 text-white font-bold flex items-center justify-center text-lg">
+                P
+              </div>
+              <span className="text-xl font-extrabold tracking-tight text-emerald-950">Prosperis</span>
+            </div>
+            <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full">
+              7 dias de teste grátis
+            </span>
+          </div>
+        </header>
+
+        <section className="max-w-7xl mx-auto px-6 py-12 md:py-16 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center flex-1">
+          {/* Conteúdo Institucional e SEO */}
+          <div className="lg:col-span-7 space-y-6">
+            <div className="inline-block text-[11px] font-bold uppercase tracking-wider bg-blue-950 text-white px-3 py-1 rounded-md">
+              Inteligência Preditiva para Estoque e Compras
+            </div>
+            <h1 className="text-3xl md:text-5xl font-extrabold text-gray-950 leading-tight">
+              Saiba exatamente o que comprar, quando pedir e evite perdas por validade.
+            </h1>
+            <p className="text-sm md:text-base text-gray-600 leading-relaxed max-w-2xl">
+              O <strong className="text-gray-900">Prosperis</strong> transforma suas planilhas de estoque e vendas em um plano de compras ordenado por urgência. Ideal para agropecuárias, pet shops, lojas de insumos e varejo comercial.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+              <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
+                <h2 className="text-sm font-extrabold text-emerald-900 mb-1.5">Previsão de Ruptura</h2>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  Calcula o Consumo Médio Diário (CMD) e avisa a data exata para emitir o pedido considerando o prazo do fornecedor.
+                </p>
+              </div>
+              <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
+                <h2 className="text-sm font-extrabold text-emerald-900 mb-1.5">Lotes e Validade</h2>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  Monitora vencimentos próximos e identifica capital parado em produtos sem giro nos últimos 15 dias.
+                </p>
+              </div>
+              <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
+                <h2 className="text-sm font-extrabold text-emerald-900 mb-1.5">Importação Simples</h2>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  Suba seus arquivos Excel ou CSV e exporte o relatório pronto de reposição em segundos.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Card de Login / Cadastro */}
+          <div className="lg:col-span-5">
+            <div className="max-w-md mx-auto w-full bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
+              <div className="text-center mb-6">
+                <h2 className="text-2xl font-extrabold text-emerald-950">Acessar Plataforma</h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  Entre na sua conta ou crie seu cadastro com 7 dias grátis
+                </p>
+              </div>
+
+              {message && (
+                <div className="mb-4 p-3 text-xs bg-emerald-50 text-emerald-800 rounded-xl border border-emerald-200 text-center font-medium">
+                  {message}
+                </div>
+              )}
+
+              <button
+                onClick={handleGoogleLogin}
+                type="button"
+                className="w-full bg-white border border-gray-300 rounded-xl py-3 px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50 mb-5 cursor-pointer transition-all shadow-sm"
+              >
+                Entrar com a Conta Google
+              </button>
+
+              <form onSubmit={handleEmailLogin} className="space-y-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                    E-mail Profissional
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="contato@sualoja.com.br"
+                    className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none focus:border-emerald-700"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-4 rounded-xl text-sm cursor-pointer transition-all"
+                >
+                  {authLoading ? 'A enviar...' : 'Receber Código de Acesso'}
+                </button>
+              </form>
+
+              <div className="mt-6 pt-5 border-t border-gray-100 flex justify-center">
+                <a
+                  href="/admin"
+                  className="w-full text-center bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all"
+                >
+                  Central Admin
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer className="bg-white border-t border-gray-200 py-5 px-6 text-center text-xs text-gray-500">
+          Prosperis — Gestão Preditiva de Estoque e Inteligência Comercial
+        </footer>
+      </main>
+    )
+  }
+
+  // ONBOARDING COMPLETO DO NOVO USUÁRIO
   if (!store) {
     return (
       <main className="min-h-screen flex flex-col justify-center items-center p-6">
-        <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
+        <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
           <div className="text-center mb-6">
-            <h1 className="text-2xl font-extrabold text-emerald-900">Configure o seu Estabelecimento</h1>
+            <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-3 py-1 rounded-full">
+              7 Dias de Teste Grátis Inclusos
+            </span>
+            <h1 className="text-2xl font-extrabold text-emerald-950 mt-2">Configure o seu Estabelecimento</h1>
+            <p className="text-xs text-gray-500 mt-1">
+              Preencha os dados abaixo para ativar seu painel preditivo e liberar seu período gratuito.
+            </p>
           </div>
-          <form onSubmit={handleCreateStore} className="space-y-4">
-            <input type="text" required value={storeName} onChange={(e) => setStoreName(e.target.value)} placeholder="Nome da Loja" className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none" />
-            <input type="text" required value={cnpj} onChange={(e) => setCnpj(e.target.value)} placeholder="CNPJ" className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none" />
-            <input type="text" required value={city} onChange={(e) => setCity(e.target.value)} placeholder="Cidade / UF" className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none" />
-            <button type="submit" disabled={savingStore} className="w-full bg-emerald-700 text-white font-semibold py-3 px-4 rounded-xl text-sm cursor-pointer">
-              {savingStore ? 'A guardar...' : 'Avançar para o Dashboard'}
+
+          <form onSubmit={handleCreateStore} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Seu Nome Completo</label>
+                <input
+                  type="text"
+                  required
+                  value={onboardingForm.full_name}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, full_name: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">CPF</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={onboardingForm.cpf}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, cpf: formatCPF(e.target.value) })}
+                  placeholder="000.000.000-00"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">WhatsApp / Celular</label>
+                <input
+                  type="text"
+                  inputMode="tel"
+                  required
+                  value={onboardingForm.phone}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, phone: formatPhone(e.target.value) })}
+                  placeholder="(51) 99999-9999"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Nome da Loja / Empresa</label>
+                <input
+                  type="text"
+                  required
+                  value={onboardingForm.store_name}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, store_name: e.target.value })}
+                  placeholder="Ex: Agropecuária Central"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">CNPJ</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={onboardingForm.cnpj}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, cnpj: formatCNPJ(e.target.value) })}
+                  placeholder="00.000.000/0001-00"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">CEP</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={onboardingForm.zip_code}
+                  onChange={(e) => handleOnboardingCep(e.target.value)}
+                  placeholder="00000-000"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="font-bold text-gray-700 block mb-1">Rua / Logradouro</label>
+                <input
+                  type="text"
+                  value={onboardingForm.street}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, street: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Número</label>
+                <input
+                  type="text"
+                  value={onboardingForm.street_number}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, street_number: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Bairro</label>
+                <input
+                  type="text"
+                  value={onboardingForm.neighborhood}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, neighborhood: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="md:col-span-2">
+                <label className="font-bold text-gray-700 block mb-1">Cidade</label>
+                <input
+                  type="text"
+                  required
+                  value={onboardingForm.city}
+                  onChange={(e) => setOnboardingForm({ ...onboardingForm, city: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">UF</label>
+                <input
+                  type="text"
+                  maxLength={2}
+                  value={onboardingForm.state_uf}
+                  onChange={(e) =>
+                    setOnboardingForm({
+                      ...onboardingForm,
+                      state_uf: e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase(),
+                    })
+                  }
+                  placeholder="RS"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingStore}
+              className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-4 rounded-xl text-sm cursor-pointer shadow-md mt-2"
+            >
+              {savingStore ? 'A configurar painel...' : 'Concluir Cadastro e Acessar Dashboard'}
             </button>
           </form>
         </div>
@@ -364,7 +692,7 @@ export default function Home() {
   const nextInvoice = openInvoices.length > 0 ? openInvoices[0] : null
   const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
   const todayStr = new Date().toISOString().split('T')[0]
-  const isPastGrace = graceLimitStr && todayStr > graceLimitStr
+  const isPastGrace = Boolean(graceLimitStr && todayStr > graceLimitStr)
 
   return (
     <main className="min-h-screen p-8">
@@ -374,385 +702,444 @@ export default function Home() {
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">P</div>
               <h1 className="text-xl font-extrabold text-emerald-900">{store.name}</h1>
+              <span className="text-[10px] font-bold uppercase bg-emerald-50 text-emerald-800 px-2.5 py-0.5 rounded-md">
+                Plano {planName}
+              </span>
             </div>
             <p className="text-xs text-gray-500 mt-1">CNPJ: {store.cnpj} • {store.city}</p>
           </div>
           <div className="flex flex-wrap gap-3 items-center">
-            <button onClick={handleExportReport} className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer">
-              Exportar Plano de Compras (Excel)
-            </button>
-            <a href="/simulations" className="bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold py-2 px-4 rounded-xl text-xs">
-              Gerir Simulações (15d)
-            </a>
+            {!isBlocked && (
+              <>
+                <button onClick={handleExportReport} className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer">
+                  Exportar Plano de Compras (Excel)
+                </button>
+                <a href="/simulations" className="bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold py-2 px-4 rounded-xl text-xs">
+                  Gerir Simulações (15d)
+                </a>
+                <a href="/account" className="bg-gray-100 hover:bg-gray-200 text-gray-800 font-semibold py-2 px-4 rounded-xl text-xs">
+                  Minha Conta
+                </a>
+              </>
+            )}
             <button onClick={handleLogout} className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer">
               Sair
             </button>
           </div>
         </header>
 
-        {/* Aviso de Mensalidade Liberada para Pagamento */}
-        {nextInvoice && (
-          <div
-            className={`rounded-2xl p-5 mb-8 border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 ${
-              isPastGrace
-                ? 'bg-red-50 border-red-200 text-red-950'
-                : 'bg-amber-50 border-amber-300 text-amber-950'
-            }`}
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-md ${
-                    isPastGrace ? 'bg-red-600 text-white' : 'bg-amber-500 text-white'
-                  }`}
-                >
-                  {isPastGrace ? 'Mensalidade Vencida' : 'Mensalidade Liberada'}
-                </span>
-                <span className="text-xs font-extrabold">
-                  Referência {formatMonthBR(nextInvoice.reference_month)} • Plano {nextInvoice.plan_name} • R${' '}
-                  {Number(nextInvoice.amount).toFixed(2)}
+        {/* TELA DE BLOQUEIO EFETIVO APÓS 5 DIAS DO VENCIMENTO */}
+        {isBlocked ? (
+          <div className="bg-white rounded-2xl border border-red-200 shadow-lg p-8 md:p-10 max-w-2xl mx-auto my-10 text-center space-y-5">
+            <span className="inline-block text-[11px] font-extrabold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">
+              Acesso Temporariamente Suspenso
+            </span>
+            <h2 className="text-2xl font-extrabold text-gray-900">
+              Regularize sua mensalidade para continuar usando o Prosperis
+            </h2>
+            <p className="text-xs text-gray-600 leading-relaxed max-w-lg mx-auto">
+              {blockReason || 'O prazo de tolerância de 5 dias após o vencimento foi encerrado.'}{' '}
+              Assim que o pagamento via Pix for compensado, o acesso completo ao seu painel e aos seus dados será restabelecido automaticamente.
+            </p>
+
+            {nextInvoice && (
+              <div className="bg-red-50/70 border border-red-200 rounded-2xl p-5 max-w-md mx-auto text-left text-xs space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-gray-600">Referência:</span>
+                  <span className="font-bold text-gray-900">
+                    {formatMonthBR(nextInvoice.reference_month)} ({nextInvoice.plan_name})
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-600">Vencimento Original:</span>
+                  <span className="font-bold text-red-700">{formatDateBR(nextInvoice.due_date)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-600">Valor a Pagar:</span>
+                  <span className="text-base font-extrabold text-emerald-900">
+                    R$ {Number(nextInvoice.amount).toFixed(2)}
+                  </span>
+                </div>
+
+                <div className="pt-3">
+                  <button
+                    type="button"
+                    onClick={() => openPixPaymentModal(nextInvoice)}
+                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 px-6 rounded-xl text-xs shadow-md cursor-pointer"
+                  >
+                    Pagar via Pix Agora (Liberação Imediata)
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Aviso de Mensalidade Liberada para Pagamento (dentro dos 5 dias após vencimento) */}
+            {nextInvoice && (
+              <div
+                className={`rounded-2xl p-5 mb-8 border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                  isPastGrace
+                    ? 'bg-red-50 border-red-200 text-red-950'
+                    : 'bg-amber-50 border-amber-300 text-amber-950'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-md ${
+                        isPastGrace ? 'bg-red-600 text-white' : 'bg-amber-500 text-white'
+                      }`}
+                    >
+                      Mensalidade Liberada
+                    </span>
+                    <span className="text-xs font-extrabold">
+                      Referência {formatMonthBR(nextInvoice.reference_month)} • Plano {nextInvoice.plan_name} • R${' '}
+                      {Number(nextInvoice.amount).toFixed(2)}
+                    </span>
+                  </div>
+
+                  <p className="text-xs leading-relaxed">
+                    Sua mensalidade (vencimento em{' '}
+                    <span className="font-bold">{formatDateBR(nextInvoice.due_date)}</span>) está{' '}
+                    <span className="font-bold">liberada para pagamento em até 5 dias após o vencimento</span>{' '}
+                    (prazo limite até <span className="font-bold">{formatDateBR(graceLimitStr)}</span>).
+                    {nextInvoice.notes ? ` (${nextInvoice.notes})` : ''}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openPixPaymentModal(nextInvoice)}
+                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 px-6 rounded-xl text-xs shadow-md transition-all cursor-pointer"
+                  >
+                    Pagar via Pix
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Filtros e Lead Time */}
+            <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 mb-8 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+              <div>
+                <h3 className="text-sm font-bold text-gray-800 mb-2">Visão Macro e Simulações</h3>
+                <select value={selectedSimId} onChange={(e) => handleSimulationChange(e.target.value)} className="px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-full cursor-pointer">
+                  <option value="all">Dashboard Geral Consolidado (Todas as Análises)</option>
+                  {simulations.map((sim) => (
+                    <option key={sim.id} value={sim.id}>{sim.title} ({new Date(sim.created_at).toLocaleDateString()})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-gray-800 mb-2">Prazo de Entrega do Fornecedor (Lead Time)</h3>
+                <div className="flex items-center gap-3">
+                  <input type="number" min="1" max="30" value={leadTime} onChange={(e) => handleLeadTimeChange(Number(e.target.value))} className="px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-32" />
+                  <span className="text-xs font-bold text-emerald-800">dias úteis (recalcula datas de pedido automaticamente)</span>
+                </div>
+              </div>
+            </div>
+
+            {/* KPIs Preditivos */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+              <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
+                <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Produtos Monitorados</h3>
+                <p className="text-3xl font-extrabold text-emerald-900">{items.length}</p>
+                <span className="text-[11px] text-gray-500 mt-1 block">Ordenados por urgência de compra</span>
+              </div>
+              <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
+                <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Comprar Hoje (Urgente)</h3>
+                <p className="text-3xl font-extrabold text-red-600">{criticalCount}</p>
+                <span className="text-[11px] text-red-600 font-medium mt-1 block">
+                  {prediction?.immediateTotalQty || 0} un necessárias imediatamente
                 </span>
               </div>
-
-              <p className="text-xs leading-relaxed">
-                Sua mensalidade (vencimento em{' '}
-                <span className="font-bold">{formatDateBR(nextInvoice.due_date)}</span>) está{' '}
-                <span className="font-bold">liberada para pagamento em até 5 dias após o vencimento</span>{' '}
-                (prazo limite até <span className="font-bold">{formatDateBR(graceLimitStr)}</span>).
-                {nextInvoice.notes ? ` (${nextInvoice.notes})` : ''}
-              </p>
+              <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
+                <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Programar (7 Dias)</h3>
+                <p className="text-3xl font-extrabold text-amber-600">{prediction?.thisWeekBuy.length || 0}</p>
+                <span className="text-[11px] text-gray-500 mt-1 block">Pedidos para esta semana</span>
+              </div>
+              <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
+                <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Capital Parado (Sem Giro)</h3>
+                <p className="text-2xl font-extrabold text-blue-900 mt-1">
+                  R$ {(prediction?.stagnantCapitalValue || 0).toFixed(2)}
+                </p>
+                <span className="text-[11px] text-gray-500 mt-1 block">
+                  {prediction?.expiringSoon.length || 0} item(ns) com validade &le; 30d
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => openPixPaymentModal(nextInvoice)}
-                className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 px-6 rounded-xl text-xs shadow-md transition-all cursor-pointer"
-              >
-                Pagar via Pix
-              </button>
-            </div>
-          </div>
-        )}
+            {/* Tabela Principal Ordenada por Prioridade */}
+            <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100 mb-8">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-gray-800">Inventário Priorizado por Urgência de Compra</h3>
+                  <p className="text-xs text-gray-500">
+                    Os itens no topo são os que precisam ser comprados primeiro para evitar ruptura de estoque.
+                  </p>
+                </div>
+              </div>
 
-        {/* Filtros e Lead Time */}
-        <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 mb-8 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-          <div>
-            <h3 className="text-sm font-bold text-gray-800 mb-2">Visão Macro e Simulações</h3>
-            <select value={selectedSimId} onChange={(e) => handleSimulationChange(e.target.value)} className="px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-full cursor-pointer">
-              <option value="all">Dashboard Geral Consolidado (Todas as Análises)</option>
-              {simulations.map((sim) => (
-                <option key={sim.id} value={sim.id}>{sim.title} ({new Date(sim.created_at).toLocaleDateString()})</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-gray-800 mb-2">Prazo de Entrega do Fornecedor (Lead Time)</h3>
-            <div className="flex items-center gap-3">
-              <input type="number" min="1" max="30" value={leadTime} onChange={(e) => handleLeadTimeChange(Number(e.target.value))} className="px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-32" />
-              <span className="text-xs font-bold text-emerald-800">dias úteis (recalcula datas de pedido automaticamente)</span>
-            </div>
-          </div>
-        </div>
-
-        {/* KPIs Preditivos */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Produtos Monitorados</h3>
-            <p className="text-3xl font-extrabold text-emerald-900">{items.length}</p>
-            <span className="text-[11px] text-gray-500 mt-1 block">Ordenados por urgência de compra</span>
-          </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Comprar Hoje (Urgente)</h3>
-            <p className="text-3xl font-extrabold text-red-600">{criticalCount}</p>
-            <span className="text-[11px] text-red-600 font-medium mt-1 block">
-              {prediction?.immediateTotalQty || 0} un necessárias imediatamente
-            </span>
-          </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Programar (7 Dias)</h3>
-            <p className="text-3xl font-extrabold text-amber-600">{prediction?.thisWeekBuy.length || 0}</p>
-            <span className="text-[11px] text-gray-500 mt-1 block">Pedidos para esta semana</span>
-          </div>
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-            <h3 className="text-xs font-bold uppercase text-gray-400 mb-2">Capital Parado (Sem Giro)</h3>
-            <p className="text-2xl font-extrabold text-blue-900 mt-1">
-              R$ {(prediction?.stagnantCapitalValue || 0).toFixed(2)}
-            </p>
-            <span className="text-[11px] text-gray-500 mt-1 block">
-              {prediction?.expiringSoon.length || 0} item(ns) com validade &le; 30d
-            </span>
-          </div>
-        </div>
-
-        {/* Tabela Principal Ordenada por Prioridade */}
-        <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100 mb-8">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
-            <div>
-              <h3 className="text-base font-bold text-gray-800">Inventário Priorizado por Urgência de Compra</h3>
-              <p className="text-xs text-gray-500">
-                Os itens no topo são os que precisam ser comprados primeiro para evitar ruptura de estoque.
-              </p>
-            </div>
-          </div>
-
-          {items.length === 0 ? (
-            <div className="text-center py-12">
-              <p className="text-sm text-gray-500 mb-4">Nenhum produto associado a esta seleção.</p>
-              <a href="/simulations" className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-6 rounded-xl text-sm">
-                Gerir Simulações e Importar
-              </a>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-gray-600">
-                <thead className="bg-gray-100 text-gray-700 uppercase">
-                  <tr>
-                    <th className="p-3">Prioridade</th>
-                    <th className="p-3">SKU</th>
-                    <th className="p-3">Produto</th>
-                    <th className="p-3">Estoque</th>
-                    <th className="p-3">CMD</th>
-                    <th className="p-3">Ruptura</th>
-                    <th className="p-3">Quando Comprar</th>
-                    <th className="p-3">Sugestão</th>
-                    <th className="p-3">Validade / Lote</th>
-                    <th className="p-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((prod) => (
-                    <tr key={prod.id} className="border-b border-gray-100 hover:bg-gray-50">
-                      <td className="p-3">
-                        {prod.urgencyRank ? (
-                          <span
-                            className={`inline-flex items-center justify-center px-2.5 py-1 rounded-lg font-extrabold text-xs ${
-                              prod.orderUrgencyBucket === 'immediate'
-                                ? 'bg-red-600 text-white'
-                                : prod.orderUrgencyBucket === 'this_week'
-                                ? 'bg-amber-500 text-white'
-                                : 'bg-blue-900 text-white'
-                            }`}
-                          >
-                            {prod.urgencyRank}º
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-gray-400 font-semibold">—</span>
-                        )}
-                      </td>
-                      <td className="p-3 font-mono">{prod.sku}</td>
-                      <td className="p-3">
-                        <div className="font-semibold text-gray-900">{prod.name}</div>
-                        <div className="text-[11px] text-gray-400">{prod.simulationTitle}</div>
-                      </td>
-                      <td className="p-3 font-bold text-emerald-800">{prod.current_stock} un</td>
-                      <td className="p-3">{prod.cmdFormatted} un/dia</td>
-                      <td className="p-3">
-                        <div className="font-bold text-gray-800">
-                          {prod.daysToRuptureDisplay} {typeof prod.daysToRuptureDisplay === 'number' ? 'dias' : ''}
-                        </div>
-                        {prod.ruptureDateStr && (
-                          <div className="text-[10px] text-gray-400">Prev: {prod.ruptureDateStr}</div>
-                        )}
-                      </td>
-                      <td className="p-3">
-                        <span
-                          className={`font-bold text-xs ${
-                            prod.orderUrgencyBucket === 'immediate'
-                              ? 'text-red-700'
-                              : prod.orderUrgencyBucket === 'this_week'
-                              ? 'text-amber-700'
-                              : prod.orderUrgencyBucket === 'no_buy'
-                              ? 'text-gray-400'
-                              : 'text-blue-900'
-                          }`}
-                        >
-                          {prod.recommendedOrderDateStr}
-                        </span>
-                      </td>
-                      <td className="p-3 font-extrabold text-emerald-700 bg-emerald-50/50">
-                        +{prod.suggestedOrder} un
-                      </td>
-                      <td className="p-3">
-                        {prod.expiration_date ? (
-                          <div>
-                            <div className="text-[11px] font-semibold text-gray-700">
-                              {formatDateBR(prod.expiration_date)}
-                            </div>
-                            {prod.expirationAlert && (
-                              <span className="text-[10px] font-bold text-red-600 block">
-                                {prod.expirationAlert}
+              {items.length === 0 ? (
+                <div className="text-center py-12">
+                  <p className="text-sm text-gray-500 mb-4">Nenhum produto associado a esta seleção.</p>
+                  <a href="/simulations" className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-6 rounded-xl text-sm">
+                    Gerir Simulações e Importar
+                  </a>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-gray-600">
+                    <thead className="bg-gray-100 text-gray-700 uppercase">
+                      <tr>
+                        <th className="p-3">Prioridade</th>
+                        <th className="p-3">SKU</th>
+                        <th className="p-3">Produto</th>
+                        <th className="p-3">Estoque</th>
+                        <th className="p-3">CMD</th>
+                        <th className="p-3">Ruptura</th>
+                        <th className="p-3">Quando Comprar</th>
+                        <th className="p-3">Sugestão</th>
+                        <th className="p-3">Validade / Lote</th>
+                        <th className="p-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map((prod) => (
+                        <tr key={prod.id} className="border-b border-gray-100 hover:bg-gray-50">
+                          <td className="p-3">
+                            {prod.urgencyRank ? (
+                              <span
+                                className={`inline-flex items-center justify-center px-2.5 py-1 rounded-lg font-extrabold text-xs ${
+                                  prod.orderUrgencyBucket === 'immediate'
+                                    ? 'bg-red-600 text-white'
+                                    : prod.orderUrgencyBucket === 'this_week'
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-blue-900 text-white'
+                                }`}
+                              >
+                                {prod.urgencyRank}º
                               </span>
+                            ) : (
+                              <span className="text-[11px] text-gray-400 font-semibold">—</span>
+                            )}
+                          </td>
+                          <td className="p-3 font-mono">{prod.sku}</td>
+                          <td className="p-3">
+                            <div className="font-semibold text-gray-900">{prod.name}</div>
+                            <div className="text-[11px] text-gray-400">{prod.simulationTitle}</div>
+                          </td>
+                          <td className="p-3 font-bold text-emerald-800">{prod.current_stock} un</td>
+                          <td className="p-3">{prod.cmdFormatted} un/dia</td>
+                          <td className="p-3">
+                            <div className="font-bold text-gray-800">
+                              {prod.daysToRuptureDisplay} {typeof prod.daysToRuptureDisplay === 'number' ? 'dias' : ''}
+                            </div>
+                            {prod.ruptureDateStr && (
+                              <div className="text-[10px] text-gray-400">Prev: {prod.ruptureDateStr}</div>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`font-bold text-xs ${
+                                prod.orderUrgencyBucket === 'immediate'
+                                  ? 'text-red-700'
+                                  : prod.orderUrgencyBucket === 'this_week'
+                                  ? 'text-amber-700'
+                                  : prod.orderUrgencyBucket === 'no_buy'
+                                  ? 'text-gray-400'
+                                  : 'text-blue-900'
+                              }`}
+                            >
+                              {prod.recommendedOrderDateStr}
+                            </span>
+                          </td>
+                          <td className="p-3 font-extrabold text-emerald-700 bg-emerald-50/50">
+                            +{prod.suggestedOrder} un
+                          </td>
+                          <td className="p-3">
+                            {prod.expiration_date ? (
+                              <div>
+                                <div className="text-[11px] font-semibold text-gray-700">
+                                  {formatDateBR(prod.expiration_date)}
+                                </div>
+                                {prod.expirationAlert && (
+                                  <span className="text-[10px] font-bold text-red-600 block">
+                                    {prod.expirationAlert}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <span className={`px-2.5 py-1 rounded-full text-xs ${prod.riskBadge}`}>{prod.riskStatus}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* RESUMOS INTELIGENTES E RECOMENDAÇÕES DE COMPRA */}
+            {prediction && items.length > 0 && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-2xl shadow-sm p-6 md:p-8 border border-gray-100">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4 pb-4 border-b border-gray-100">
+                    <div>
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-md">
+                        Síntese Inteligente de Reposição
+                      </span>
+                      <h3 className="text-lg font-extrabold text-gray-900 mt-1">
+                        Plano Recomendado de Compras e Ordem de Prioridade
+                      </h3>
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      Baseado em janela de 15 dias + Lead Time de <span className="font-bold text-gray-800">{leadTime} dias</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {prediction.executiveInsights.map((text, index) => (
+                      <div
+                        key={index}
+                        className="p-4 rounded-xl bg-gray-50 border border-gray-200/80 text-xs text-gray-800 leading-relaxed"
+                      >
+                        {text}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div className="bg-white rounded-2xl shadow-sm border border-red-200 overflow-hidden flex flex-col">
+                    <div className="bg-red-600 text-white px-5 py-3.5 flex justify-between items-center">
+                      <div>
+                        <h4 className="text-xs font-extrabold uppercase tracking-wider">1. Comprar Primeiro (Hoje)</h4>
+                        <p className="text-[11px] text-red-100">Ruptura antes ou no limite da entrega</p>
+                      </div>
+                      <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
+                        {prediction.immediateBuy.length}
+                      </span>
+                    </div>
+
+                    <div className="p-5 space-y-3 flex-1">
+                      {prediction.immediateBuy.length === 0 ? (
+                        <p className="text-xs text-gray-500 py-4">Nenhum item em estado crítico hoje.</p>
+                      ) : (
+                        prediction.immediateBuy.map((item) => (
+                          <div key={item.id} className="p-3.5 rounded-xl bg-red-50/50 border border-red-100 space-y-1.5">
+                            <div className="flex justify-between items-start gap-2">
+                              <span className="text-xs font-extrabold text-gray-900">
+                                {item.urgencyRank}º • {item.name}
+                              </span>
+                              <span className="shrink-0 text-xs font-extrabold text-red-700 bg-white px-2 py-0.5 rounded-md border border-red-200">
+                                +{item.suggestedOrder} un
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-gray-600 font-mono">
+                              SKU: {item.sku} • Estoque: {item.current_stock} un ({item.daysToRuptureDisplay}d)
+                            </div>
+                            <p className="text-[11px] text-red-900 leading-snug">{item.urgencyReason}</p>
+                            {item.expirationAlert && (
+                              <p className="text-[10px] font-bold text-amber-800 bg-amber-100/80 px-2 py-1 rounded-md">
+                                {item.expirationAlert} — Fracionar compra para não perder lote.
+                              </p>
                             )}
                           </div>
-                        ) : (
-                          <span className="text-gray-400">-</span>
-                        )}
-                      </td>
-                      <td className="p-3">
-                        <span className={`px-2.5 py-1 rounded-full text-xs ${prod.riskBadge}`}>{prod.riskStatus}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        {/* SEÇÃO DE RESUMOS INTELIGENTES E RECOMENDAÇÕES DE COMPRA */}
-        {prediction && items.length > 0 && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-2xl shadow-sm p-6 md:p-8 border border-gray-100">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4 pb-4 border-b border-gray-100">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-md">
-                    Síntese Inteligente de Reposição
-                  </span>
-                  <h3 className="text-lg font-extrabold text-gray-900 mt-1">
-                    Plano Recomendado de Compras e Ordem de Prioridade
-                  </h3>
-                </div>
-                <div className="text-xs text-gray-500">
-                  Baseado em janela de 15 dias + Lead Time de <span className="font-bold text-gray-800">{leadTime} dias</span>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                {prediction.executiveInsights.map((text, index) => (
-                  <div
-                    key={index}
-                    className="p-4 rounded-xl bg-gray-50 border border-gray-200/80 text-xs text-gray-800 leading-relaxed"
-                  >
-                    {text}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="bg-white rounded-2xl shadow-sm border border-red-200 overflow-hidden flex flex-col">
-                <div className="bg-red-600 text-white px-5 py-3.5 flex justify-between items-center">
-                  <div>
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider">1. Comprar Primeiro (Hoje)</h4>
-                    <p className="text-[11px] text-red-100">Ruptura antes ou no limite da entrega</p>
-                  </div>
-                  <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
-                    {prediction.immediateBuy.length}
-                  </span>
-                </div>
-
-                <div className="p-5 space-y-3 flex-1">
-                  {prediction.immediateBuy.length === 0 ? (
-                    <p className="text-xs text-gray-500 py-4">Nenhum item em estado crítico hoje.</p>
-                  ) : (
-                    prediction.immediateBuy.map((item) => (
-                      <div key={item.id} className="p-3.5 rounded-xl bg-red-50/50 border border-red-100 space-y-1.5">
-                        <div className="flex justify-between items-start gap-2">
-                          <span className="text-xs font-extrabold text-gray-900">
-                            {item.urgencyRank}º • {item.name}
-                          </span>
-                          <span className="shrink-0 text-xs font-extrabold text-red-700 bg-white px-2 py-0.5 rounded-md border border-red-200">
-                            +{item.suggestedOrder} un
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-gray-600 font-mono">
-                          SKU: {item.sku} • Estoque: {item.current_stock} un ({item.daysToRuptureDisplay}d)
-                        </div>
-                        <p className="text-[11px] text-red-900 leading-snug">{item.urgencyReason}</p>
-                        {item.expirationAlert && (
-                          <p className="text-[10px] font-bold text-amber-800 bg-amber-100/80 px-2 py-1 rounded-md">
-                            {item.expirationAlert} — Fracionar compra para não perder lote.
-                          </p>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl shadow-sm border border-amber-200 overflow-hidden flex flex-col">
-                <div className="bg-amber-500 text-white px-5 py-3.5 flex justify-between items-center">
-                  <div>
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider">2. Programar (Próximos 7 Dias)</h4>
-                    <p className="text-[11px] text-amber-50">Agendar pedido na data indicada</p>
-                  </div>
-                  <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
-                    {prediction.thisWeekBuy.length}
-                  </span>
-                </div>
-
-                <div className="p-5 space-y-3 flex-1">
-                  {prediction.thisWeekBuy.length === 0 ? (
-                    <p className="text-xs text-gray-500 py-4">Nenhum pedido programado para os próximos 7 dias.</p>
-                  ) : (
-                    prediction.thisWeekBuy.map((item) => (
-                      <div key={item.id} className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-100 space-y-1.5">
-                        <div className="flex justify-between items-start gap-2">
-                          <span className="text-xs font-extrabold text-gray-900">
-                            {item.urgencyRank}º • {item.name}
-                          </span>
-                          <span className="shrink-0 text-xs font-extrabold text-amber-800 bg-white px-2 py-0.5 rounded-md border border-amber-200">
-                            +{item.suggestedOrder} un
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-bold text-amber-900">
-                          Janela recomendada: {item.recommendedOrderDateStr}
-                        </div>
-                        <p className="text-[11px] text-gray-600 leading-snug">{item.urgencyReason}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
-                <div className="bg-blue-950 text-white px-5 py-3.5 flex justify-between items-center">
-                  <div>
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider">3. Compra Futura & Sem Giro</h4>
-                    <p className="text-[11px] text-blue-200">Cobertura alta ou bloqueio por falta de saída</p>
-                  </div>
-                  <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
-                    {prediction.plannedBuy.length + prediction.noBuyOrStagnant.length}
-                  </span>
-                </div>
-
-                <div className="p-5 space-y-3 flex-1">
-                  {prediction.plannedBuy.map((item) => (
-                    <div key={item.id} className="p-3.5 rounded-xl bg-blue-50/40 border border-blue-100 space-y-1">
-                      <div className="flex justify-between items-start gap-2">
-                        <span className="text-xs font-bold text-gray-900">
-                          {item.urgencyRank}º • {item.name}
-                        </span>
-                        <span className="shrink-0 text-[11px] font-bold text-blue-900">
-                          +{item.suggestedOrder} un
-                        </span>
-                      </div>
-                      <div className="text-[11px] font-semibold text-blue-800">
-                        {item.recommendedOrderDateStr}
-                      </div>
-                      <p className="text-[11px] text-gray-600">{item.urgencyReason}</p>
-                    </div>
-                  ))}
-
-                  {prediction.noBuyOrStagnant.map((item) => (
-                    <div key={item.id} className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
-                      <div className="flex justify-between items-start gap-2">
-                        <span className="text-xs font-bold text-gray-800">{item.name}</span>
-                        <span className="shrink-0 text-[10px] font-extrabold uppercase bg-gray-200 text-gray-700 px-2 py-0.5 rounded-md">
-                          Não Comprar
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-600">{item.urgencyReason}</p>
-                      {item.expirationAlert && (
-                        <p className="text-[10px] font-bold text-red-600">{item.expirationAlert}</p>
+                        ))
                       )}
                     </div>
-                  ))}
+                  </div>
+
+                  <div className="bg-white rounded-2xl shadow-sm border border-amber-200 overflow-hidden flex flex-col">
+                    <div className="bg-amber-500 text-white px-5 py-3.5 flex justify-between items-center">
+                      <div>
+                        <h4 className="text-xs font-extrabold uppercase tracking-wider">2. Programar (Próximos 7 Dias)</h4>
+                        <p className="text-[11px] text-amber-50">Agendar pedido na data indicada</p>
+                      </div>
+                      <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
+                        {prediction.thisWeekBuy.length}
+                      </span>
+                    </div>
+
+                    <div className="p-5 space-y-3 flex-1">
+                      {prediction.thisWeekBuy.length === 0 ? (
+                        <p className="text-xs text-gray-500 py-4">Nenhum pedido programado para os próximos 7 dias.</p>
+                      ) : (
+                        prediction.thisWeekBuy.map((item) => (
+                          <div key={item.id} className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-100 space-y-1.5">
+                            <div className="flex justify-between items-start gap-2">
+                              <span className="text-xs font-extrabold text-gray-900">
+                                {item.urgencyRank}º • {item.name}
+                              </span>
+                              <span className="shrink-0 text-xs font-extrabold text-amber-800 bg-white px-2 py-0.5 rounded-md border border-amber-200">
+                                +{item.suggestedOrder} un
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-bold text-amber-900">
+                              Janela recomendada: {item.recommendedOrderDateStr}
+                            </div>
+                            <p className="text-[11px] text-gray-600 leading-snug">{item.urgencyReason}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
+                    <div className="bg-blue-950 text-white px-5 py-3.5 flex justify-between items-center">
+                      <div>
+                        <h4 className="text-xs font-extrabold uppercase tracking-wider">3. Compra Futura & Sem Giro</h4>
+                        <p className="text-[11px] text-blue-200">Cobertura alta ou bloqueio por falta de saída</p>
+                      </div>
+                      <span className="bg-white/20 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg">
+                        {prediction.plannedBuy.length + prediction.noBuyOrStagnant.length}
+                      </span>
+                    </div>
+
+                    <div className="p-5 space-y-3 flex-1">
+                      {prediction.plannedBuy.map((item) => (
+                        <div key={item.id} className="p-3.5 rounded-xl bg-blue-50/40 border border-blue-100 space-y-1">
+                          <div className="flex justify-between items-start gap-2">
+                            <span className="text-xs font-bold text-gray-900">
+                              {item.urgencyRank}º • {item.name}
+                            </span>
+                            <span className="shrink-0 text-[11px] font-bold text-blue-900">
+                              +{item.suggestedOrder} un
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-semibold text-blue-800">
+                            {item.recommendedOrderDateStr}
+                          </div>
+                          <p className="text-[11px] text-gray-600">{item.urgencyReason}</p>
+                        </div>
+                      ))}
+
+                      {prediction.noBuyOrStagnant.map((item) => (
+                        <div key={item.id} className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
+                          <div className="flex justify-between items-start gap-2">
+                            <span className="text-xs font-bold text-gray-800">{item.name}</span>
+                            <span className="shrink-0 text-[10px] font-extrabold uppercase bg-gray-200 text-gray-700 px-2 py-0.5 rounded-md">
+                              Não Comprar
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-gray-600">{item.urgencyReason}</p>
+                          {item.expirationAlert && (
+                            <p className="text-[10px] font-bold text-red-600">{item.expirationAlert}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
+            )}
+          </>
         )}
       </div>
 
