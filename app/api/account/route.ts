@@ -53,7 +53,6 @@ export async function GET(req: Request) {
     const monthStartIso = new Date(Date.UTC(brNow.getUTCFullYear(), brNow.getUTCMonth(), 1, 3, 0, 0)).toISOString()
 
     const [
-      // subscription carregada abaixo com verificação de agendamento
       { data: plans },
       { data: invoices },
       { count: totalSimulationsCount },
@@ -61,7 +60,6 @@ export async function GET(req: Request) {
       { count: loggedMonthSimsCount },
       { count: monthAiQueriesCount },
     ] = await Promise.all([
-      Promise.resolve({ data: null }),
       admin.from('plans').select('*'),
       admin
         .from('payment_transactions')
