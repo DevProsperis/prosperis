@@ -24,22 +24,37 @@ export default function ProsperisAssistantWidget() {
   const [loading, setLoading] = useState(false)
   const [initialLoaded, setInitialLoaded] = useState(false)
   const [token, setToken] = useState<string | null>(null)
+  const [hasClientSession, setHasClientSession] = useState(false)
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setToken(data?.session?.access_token || null)
-    })
+    const syncAuth = async () => {
+      const { data } = await supabase.auth.getSession()
+      const accessToken = data?.session?.access_token || null
+      setToken(accessToken)
+
+      // Verifica também se há sessão/loja salva no storage do navegador
+      const hasLocalAuth =
+        Boolean(accessToken) ||
+        Object.keys(localStorage).some(
+          (k) => k.includes('supabase') || k.includes('prosperis') || k.includes('store')
+        )
+      setHasClientSession(hasLocalAuth)
+    }
+
+    syncAuth()
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      setToken(session?.access_token || null)
+      const accessToken = session?.access_token || null
+      setToken(accessToken)
+      setHasClientSession(Boolean(accessToken))
       setInitialLoaded(false)
     })
 
     return () => {
       listener?.subscription?.unsubscribe()
     }
-  }, [])
+  }, [pathname])
 
   useEffect(() => {
     if (!open || !token || initialLoaded) return
@@ -60,14 +75,33 @@ export default function ProsperisAssistantWidget() {
     }
   }, [messages, open, loading])
 
-  // Não exibe na tela inicial de login nem na Central Admin
-  if (!token || pathname === '/' || pathname?.startsWith('/admin')) {
+  // Oculta apenas na Central Admin
+  if (pathname?.startsWith('/admin')) {
+    return null
+  }
+
+  // Se estiver na raiz '/' sem nenhuma sessão ativa (tela de login), não exibe
+  if (pathname === '/' && !hasClientSession) {
     return null
   }
 
   const sendMessage = async (textToSend?: string) => {
     const content = (textToSend ?? input).trim()
-    if (!content || !token || loading) return
+    if (!content || loading) return
+
+    if (!token) {
+      setMessages((prev) => [
+        ...prev,
+        { id: `u-${Date.now()}`, role: 'user', content },
+        {
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          content: 'Faça login na sua conta de lojista para consultar os dados da sua loja.',
+        },
+      ])
+      if (!textToSend) setInput('')
+      return
+    }
 
     const optimisticUser = {
       id: `temp-${Date.now()}`,
@@ -122,7 +156,7 @@ export default function ProsperisAssistantWidget() {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="fixed bottom-5 right-5 z-40 bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-3 rounded-full shadow-lg flex items-center gap-2.5 text-xs font-extrabold transition-all cursor-pointer"
+        className="fixed bottom-5 right-5 z-50 bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-3 rounded-full shadow-lg flex items-center gap-2.5 text-xs font-extrabold transition-all cursor-pointer"
       >
         <span className="w-2.5 h-2.5 rounded-full bg-emerald-300 animate-pulse" />
         {open ? 'Fechar Assistente' : 'Assistente IA'}
