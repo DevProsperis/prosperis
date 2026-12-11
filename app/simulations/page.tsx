@@ -2,18 +2,22 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { useRealtimeQuota } from '../../lib/useRealtimeQuota'
 
 export default function SimulationsPage() {
   const [token, setToken] = useState<string>('')
   const [store, setStore] = useState<any>(null)
   const [simulations, setSimulations] = useState<any[]>([])
   const [planInfo, setPlanInfo] = useState<any>(null)
+  const [usageInfo, setUsageInfo] = useState<any>(null)
   const [isBlocked, setIsBlocked] = useState(false)
   const [loading, setLoading] = useState(true)
 
   const [title, setTitle] = useState('')
   const [creating, setCreating] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+
+  const liveQuota = useRealtimeQuota(token || null, store?.id || null)
 
   useEffect(() => {
     const fetchSimulations = async () => {
@@ -37,6 +41,7 @@ export default function SimulationsPage() {
           return
         }
         setPlanInfo(accJson.plan)
+        setUsageInfo(accJson.usage)
         if (accJson.store) {
           setStore(accJson.store)
           const { data: simData } = await supabase
@@ -54,14 +59,21 @@ export default function SimulationsPage() {
     fetchSimulations()
   }, [])
 
-  const maxSims = Number(planInfo?.max_simulations || 24)
-  const limitReached = simulations.length >= maxSims
+  const activePlan = liveQuota.plan || planInfo
+  const activeUsage = liveQuota.usage || usageInfo
+
+  const isUnlimitedSims = Boolean(activePlan?.isUnlimitedSimulations)
+  const maxSims = Number(activePlan?.max_simulations || 4)
+  const monthSimsUsed = Number(activeUsage?.simulations_month ?? simulations.length)
+  const limitReached = !isUnlimitedSims && monthSimsUsed >= maxSims
 
   const handleCreateSimulation = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!store || !title) return
     if (limitReached) {
-      alert(`Você atingiu o limite de ${maxSims} simulações do seu plano (${planInfo?.name || 'Starter'}). Exclua uma simulação antiga ou solicite upgrade.`)
+      alert(
+        `Você atingiu o limite mensal de ${maxSims} simulações do plano ${activePlan?.name || 'Basic'}. Aumente seu plano para liberar mais simulações.`
+      )
       return
     }
     setCreating(true)
@@ -89,13 +101,19 @@ export default function SimulationsPage() {
           details: `Nova simulação quinzenal criada: ${data.title}`,
         }),
       })
+      window.dispatchEvent(new Event('prosperis:quota-updated'))
     }
     setCreating(false)
   }
 
   const handleDeleteSimulation = async (sim: any) => {
     if (!store) return
-    if (!confirm(`Deseja excluir a simulação "${sim.title}" e todos os produtos e vendas importados nela?`)) return
+    if (
+      !confirm(
+        `Deseja excluir a simulação "${sim.title}" do histórico?\n\nObservação: a cota mensal do seu plano já utilizada nesta simulação não é estornada.`
+      )
+    )
+      return
 
     setDeletingId(sim.id)
     try {
@@ -123,9 +141,10 @@ export default function SimulationsPage() {
         body: JSON.stringify({
           store_id: store.id,
           action_type: 'delete_simulation',
-          details: `Simulação excluída: ${sim.title}`,
+          details: `Simulação excluída do histórico: ${sim.title}`,
         }),
       })
+      window.dispatchEvent(new Event('prosperis:quota-updated'))
     } finally {
       setDeletingId(null)
     }
@@ -160,11 +179,13 @@ export default function SimulationsPage() {
       <div className="max-w-5xl mx-auto">
         <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <div>
-            <h1 className="text-xl font-extrabold text-emerald-900">Histórico de Simulações e Análises (15d)</h1>
+            <h1 className="text-xl font-extrabold text-emerald-900">Histórico de Simulações e Análises</h1>
             <p className="text-xs text-gray-500 mt-1">
-              Utilização do plano {planInfo?.name || 'Starter'}:{' '}
+              Utilização mensal do plano <strong className="text-gray-800">{activePlan?.name || 'Basic'}</strong>:{' '}
               <span className="font-bold text-gray-800">
-                {simulations.length} / {maxSims} simulações
+                {isUnlimitedSims
+                  ? `${monthSimsUsed} realizadas (Ilimitado)`
+                  : `${monthSimsUsed} / ${maxSims} simulações usadas (${Math.max(0, maxSims - monthSimsUsed)} disponíveis)`}
               </span>
             </p>
           </div>
@@ -177,10 +198,18 @@ export default function SimulationsPage() {
         </header>
 
         <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100 mb-8">
-          <h3 className="text-base font-bold text-gray-800 mb-4">Iniciar Nova Análise Quinzenal</h3>
+          <h3 className="text-base font-bold text-gray-800 mb-4">Iniciar Nova Análise</h3>
           {limitReached && (
-            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
-              Limite de {maxSims} simulações atingido no plano atual. Exclua uma análise anterior para criar uma nova.
+            <div className="mb-4 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="font-semibold">
+                Limite mensal de {maxSims} simulações atingido no plano <strong>{activePlan?.name || 'Basic'}</strong>. Aumente o seu plano para continuar criando novas análises.
+              </span>
+              <a
+                href="/account"
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2 px-4 rounded-xl text-xs shrink-0 text-center"
+              >
+                Aumentar Plano
+              </a>
             </div>
           )}
           <form onSubmit={handleCreateSimulation} className="flex flex-col sm:flex-row gap-4 items-center">
@@ -207,7 +236,7 @@ export default function SimulationsPage() {
           <h3 className="text-base font-bold text-gray-800 mb-4">Simulações Guardadas</h3>
           {simulations.length === 0 ? (
             <div className="text-center py-12">
-              <p className="text-sm text-gray-500">Ainda não existem simulações criadas para esta loja.</p>
+              <p className="text-sm text-gray-500">Ainda não existem simulações guardadas nesta lista.</p>
             </div>
           ) : (
             <div className="space-y-4">
@@ -219,7 +248,7 @@ export default function SimulationsPage() {
                   <div>
                     <h4 className="font-bold text-emerald-900 text-sm">{sim.title}</h4>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Criado em: {new Date(sim.created_at).toLocaleDateString()} • Período: {sim.period_days} dias
+                      Criado em: {new Date(sim.created_at).toLocaleDateString('pt-BR')} • Período: {sim.period_days} dias
                     </p>
                   </div>
                   <div className="flex gap-2">

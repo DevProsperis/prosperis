@@ -22,7 +22,6 @@ export async function GET(req: Request) {
 
     const { data: profile } = await admin.from('profiles').select('*').eq('id', user.id).maybeSingle()
 
-    // Busca todas as lojas vinculadas ao usuário (via user_id ou profile.store_id)
     const { data: userStores } = await admin
       .from('stores')
       .select('*')
@@ -58,7 +57,8 @@ export async function GET(req: Request) {
       { data: plans },
       { data: invoices },
       { count: totalSimulationsCount },
-      { count: monthSimulationsCount },
+      { count: activeMonthSimsCount },
+      { count: loggedMonthSimsCount },
       { count: monthAiQueriesCount },
     ] = await Promise.all([
       admin.from('subscriptions').select('*').eq('store_id', store.id).maybeSingle(),
@@ -76,12 +76,21 @@ export async function GET(req: Request) {
         .eq('store_id', store.id)
         .gte('created_at', monthStartIso),
       admin
+        .from('usage_logs')
+        .select('*', { count: 'exact', head: true })
+        .eq('store_id', store.id)
+        .in('action_type', ['create_simulation', 'import_spreadsheets'])
+        .gte('created_at', monthStartIso),
+      admin
         .from('assistant_messages')
         .select('*', { count: 'exact', head: true })
         .eq('store_id', store.id)
         .eq('role', 'user')
         .gte('created_at', monthStartIso),
     ])
+
+    // Garante que excluir uma simulação não reduz a cota mensal consumida
+    const simulationsMonthUsed = Math.max(activeMonthSimsCount || 0, loggedMonthSimsCount || 0)
 
     const matchedDbPlan =
       (plans || []).find((p: any) => p.id === subscription?.plan_id) ||
@@ -123,7 +132,7 @@ export async function GET(req: Request) {
       usage: {
         products: 0,
         simulations: totalSimulationsCount || 0,
-        simulations_month: monthSimulationsCount || 0,
+        simulations_month: simulationsMonthUsed,
         ai_queries_month: monthAiQueriesCount || 0,
       },
       access: {

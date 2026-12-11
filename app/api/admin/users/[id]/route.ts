@@ -59,6 +59,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
         { data: txs },
         { count: simTotalCount },
         { count: simMonthCount },
+        { count: loggedSimMonthCount },
         { count: aiMonthCount },
         { count: aiTotalCount },
         { data: uLogs },
@@ -74,6 +75,12 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
           .from('inventory_simulations')
           .select('*', { count: 'exact', head: true })
           .eq('store_id', store.id)
+          .gte('created_at', monthStartIso),
+        admin
+          .from('usage_logs')
+          .select('*', { count: 'exact', head: true })
+          .eq('store_id', store.id)
+          .in('action_type', ['create_simulation', 'import_spreadsheets'])
           .gte('created_at', monthStartIso),
         admin
           .from('assistant_messages')
@@ -95,7 +102,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
         products: 0,
         sales: 0,
         simulations: simTotalCount || 0,
-        simulations_month: simMonthCount || 0,
+        simulations_month: Math.max(simMonthCount || 0, loggedSimMonthCount || 0),
         ai_queries_month: aiMonthCount || 0,
         ai_queries_total: aiTotalCount || 0,
       }

@@ -27,14 +27,21 @@ export async function POST(req: Request) {
     const now = new Date()
     const monthStartIso = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
 
-    const [{ data: subscription }, { count: monthSimulations }] = await Promise.all([
+    const [{ data: subscription }, { count: activeMonthSims }, { count: loggedMonthSims }] = await Promise.all([
       admin.from('subscriptions').select('plan_name').eq('store_id', storeId).maybeSingle(),
       admin
         .from('inventory_simulations')
         .select('*', { count: 'exact', head: true })
         .eq('store_id', storeId)
         .gte('created_at', monthStartIso),
+      admin
+        .from('usage_logs')
+        .select('*', { count: 'exact', head: true })
+        .eq('store_id', storeId)
+        .in('action_type', ['create_simulation', 'import_spreadsheets'])
+        .gte('created_at', monthStartIso),
     ])
+    const monthSimulations = Math.max(activeMonthSims || 0, loggedMonthSims || 0)
 
     const planRules = resolvePlanRules(subscription?.plan_name || 'Basic')
 
@@ -54,7 +61,7 @@ export async function POST(req: Request) {
     if (!simId && !planRules.isUnlimitedSimulations && (monthSimulations || 0) >= planRules.max_simulations) {
       return NextResponse.json(
         {
-          error: `Você atingiu o limite de ${planRules.max_simulations} simulações neste mês no plano ${planRules.name}.`,
+          error: `Você atingiu o limite mensal de ${planRules.max_simulations} simulações do plano ${planRules.name}. Faça o upgrade para o plano Pro ou Avançado para liberar mais simulações.`,
         },
         { status: 403 }
       )
