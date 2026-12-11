@@ -929,7 +929,13 @@ export default function Home() {
             {(liveQuota.plan || planStats?.plan) && (() => {
               const p = liveQuota.plan || planStats.plan;
               const u = liveQuota.usage || planStats.usage || { simulations_month: 0, ai_queries_month: 0 };
-              const simUsed = Number(u.simulations_month || 0);
+              const localMonthSims = (simulations || []).filter((s: any) => {
+                if (!s.created_at) return false;
+                const d = new Date(s.created_at);
+                const now = new Date();
+                return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+              }).length;
+              const simUsed = Math.max(Number(u.simulations_month || 0), localMonthSims);
               const simMax = Number(p.max_simulations || 4);
               const simAvail = Math.max(0, simMax - simUsed);
               const simPct = p.isUnlimitedSimulations ? 100 : Math.min(100, Math.round((simUsed / simMax) * 100));

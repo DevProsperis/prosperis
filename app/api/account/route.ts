@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '../../../lib/supabaseAdmin'
+import { resolvePlanRules } from '../../../lib/plansConfig'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,7 @@ function addDaysStr(dateStr: string, days: number): string {
 export async function GET(req: Request) {
   try {
     const authHeader = req.headers.get('authorization') || ''
-    const token = authHeader.replace('Bearer ', '').trim()
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim()
     if (!token) return NextResponse.json({ error: 'Não autenticado' }, { status: 401 })
 
     const admin = getSupabaseAdmin()
@@ -21,40 +22,44 @@ export async function GET(req: Request) {
 
     const { data: profile } = await admin.from('profiles').select('*').eq('id', user.id).maybeSingle()
 
-    let store = null
-    if (profile?.store_id) {
+    // Busca todas as lojas vinculadas ao usuário (via user_id ou profile.store_id)
+    const { data: userStores } = await admin
+      .from('stores')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+
+    let store = (userStores || []).find((s: any) => s.id === profile?.store_id) || (userStores || [])[0] || null
+
+    if (!store && profile?.store_id) {
       const { data: s } = await admin.from('stores').select('*').eq('id', profile.store_id).maybeSingle()
       store = s
     }
-    if (!store) {
-      const { data: s } = await admin
-        .from('stores')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-      store = s
-    }
 
+    const defaultRules = resolvePlanRules('Basic')
     if (!store) {
       return NextResponse.json({
         user: { id: user.id, email: user.email, full_name: user.user_metadata?.full_name || '' },
         profile: profile || null,
         store: null,
         subscription: null,
-        plan: { name: 'Starter', max_products: 500, max_simulations: 12 },
-        usage: { products: 0, simulations: 0 },
+        plan: defaultRules,
+        usage: { products: 0, simulations: 0, simulations_month: 0, ai_queries_month: 0 },
         access: { isBlocked: false, reason: '' },
       })
     }
+
+    const now = new Date()
+    const brNow = new Date(now.getTime() - 3 * 60 * 60 * 1000)
+    const monthStartIso = new Date(Date.UTC(brNow.getUTCFullYear(), brNow.getUTCMonth(), 1, 3, 0, 0)).toISOString()
 
     const [
       { data: subscription },
       { data: plans },
       { data: invoices },
-      { count: productsCount },
-      { count: simulationsCount },
+      { count: totalSimulationsCount },
+      { count: monthSimulationsCount },
+      { count: monthAiQueriesCount },
     ] = await Promise.all([
       admin.from('subscriptions').select('*').eq('store_id', store.id).maybeSingle(),
       admin.from('plans').select('*'),
@@ -64,19 +69,26 @@ export async function GET(req: Request) {
         .eq('store_id', store.id)
         .eq('status', 'open')
         .order('due_date', { ascending: true }),
-      admin.from('products').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
       admin.from('inventory_simulations').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
+      admin
+        .from('inventory_simulations')
+        .select('*', { count: 'exact', head: true })
+        .eq('store_id', store.id)
+        .gte('created_at', monthStartIso),
+      admin
+        .from('assistant_messages')
+        .select('*', { count: 'exact', head: true })
+        .eq('store_id', store.id)
+        .eq('role', 'user')
+        .gte('created_at', monthStartIso),
     ])
 
-    const matchedPlan =
+    const matchedDbPlan =
       (plans || []).find((p: any) => p.id === subscription?.plan_id) ||
-      (plans || []).find((p: any) => p.name === subscription?.plan_name) || {
-        name: subscription?.plan_name || 'Starter',
-        max_products: 500,
-        max_simulations: 12,
-      }
+      (plans || []).find((p: any) => String(p.name || '').toLowerCase() === String(subscription?.plan_name || '').toLowerCase())
 
-    // Verifica bloqueio administrativo ou inadimplência > 5 dias após vencimento
+    const planRules = resolvePlanRules(subscription?.plan_name || matchedDbPlan?.name || 'Basic', matchedDbPlan)
+
     const todayStr = new Date().toISOString().split('T')[0]
     const overdueInvoice = (invoices || []).find((inv: any) => {
       if (!inv.due_date) return false
@@ -107,14 +119,12 @@ export async function GET(req: Request) {
       profile: profile || null,
       store,
       subscription: subscription || null,
-      plan: {
-        name: matchedPlan.name,
-        max_products: Number(matchedPlan.max_products || 500),
-        max_simulations: Number(matchedPlan.max_simulations || 12),
-      },
+      plan: planRules,
       usage: {
-        products: productsCount || 0,
-        simulations: simulationsCount || 0,
+        products: 0,
+        simulations: totalSimulationsCount || 0,
+        simulations_month: monthSimulationsCount || 0,
+        ai_queries_month: monthAiQueriesCount || 0,
       },
       access: {
         isBlocked,
@@ -130,7 +140,7 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   try {
     const authHeader = req.headers.get('authorization') || ''
-    const token = authHeader.replace('Bearer ', '').trim()
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim()
     if (!token) return NextResponse.json({ error: 'Não autenticado' }, { status: 401 })
 
     const admin = getSupabaseAdmin()
