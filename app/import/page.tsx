@@ -8,8 +8,9 @@ export default function ImportPage() {
   const [token, setToken] = useState<string>('')
   const [store, setStore] = useState<any>(null)
   const [simId, setSimId] = useState<string | null>(null)
+  const [simTitle, setSimTitle] = useState<string>('')
   const [planInfo, setPlanInfo] = useState<any>(null)
-  const [currentProductsCount, setCurrentProductsCount] = useState<number>(0)
+  const [monthSimulations, setMonthSimulations] = useState<number>(0)
   const [isBlocked, setIsBlocked] = useState(false)
   const [loading, setLoading] = useState(true)
   const [processing, setProcessing] = useState(false)
@@ -46,7 +47,7 @@ export default function ImportPage() {
         }
         setStore(accJson.store)
         setPlanInfo(accJson.plan)
-        setCurrentProductsCount(Number(accJson.usage?.products || 0))
+        setMonthSimulations(Number(accJson.usage?.simulations_month || 0))
       }
       setLoading(false)
     }
@@ -84,127 +85,36 @@ export default function ImportPage() {
       return
     }
 
-    const maxProducts = Number(planInfo?.max_products || 500)
-    if (currentProductsCount + stockData.length > maxProducts) {
-      alert(
-        `Limite do plano ${planInfo?.name || 'Starter'} excedido: você possui ${currentProductsCount} SKUs e está tentando importar mais ${stockData.length} (limite máximo: ${maxProducts}).`
-      )
-      return
-    }
-
     setProcessing(true)
-
     try {
-      let stockCount = 0
-      let salesCount = 0
-
-      for (const row of stockData) {
-        const sku = String(row.SKU || row.sku || row.Codigo || 'SKU-GENERICO')
-        const name = String(row.Produto || row.nome || row.Descricao || 'Produto Sem Nome')
-        const category = String(row.Categoria || row.categoria || 'Geral')
-        const current_stock = Number(row.Estoque || row.quantidade || row.current_stock || 0)
-        const selling_price = Number(row.Preco || row.preco || 0)
-        const batch_number = String(row.Lote || row.batch_number || '')
-        const expiration_date = row.Validade || row.expiration_date || null
-
-        const { data: existing } = await supabase
-          .from('products')
-          .select('id')
-          .eq('store_id', store.id)
-          .eq('simulation_id', simId || null)
-          .eq('sku', sku)
-          .maybeSingle()
-
-        if (existing) {
-          await supabase
-            .from('products')
-            .update({ current_stock, selling_price, name, category, batch_number, expiration_date })
-            .eq('id', existing.id)
-        } else {
-          await supabase.from('products').insert([
-            {
-              store_id: store.id,
-              simulation_id: simId || null,
-              sku,
-              name,
-              category,
-              current_stock,
-              selling_price,
-              batch_number,
-              expiration_date,
-            },
-          ])
-        }
-        stockCount++
-      }
-
-      for (const row of salesData) {
-        const sku = String(row.SKU || row.sku || row.Codigo || 'SKU-GENERICO')
-        const name = String(row.Produto || row.nome || 'Produto')
-        const category = String(row.Categoria || row.categoria || 'Geral')
-        const quantity_sold = Number(row.Quantidade_Vendida || row.Vendas || row.quantidade_vendida || 0)
-        const sale_date = String(row.Data_Venda || row.data || new Date().toISOString().split('T')[0])
-        const total_amount = Number(row.Valor_Total || row.valor_total || 0)
-
-        let { data: prod } = await supabase
-          .from('products')
-          .select('id')
-          .eq('store_id', store.id)
-          .eq('simulation_id', simId || null)
-          .eq('sku', sku)
-          .maybeSingle()
-
-        let productId = prod?.id
-        if (!productId) {
-          const { data: newProd } = await supabase
-            .from('products')
-            .insert([
-              {
-                store_id: store.id,
-                simulation_id: simId || null,
-                sku,
-                name,
-                category,
-                current_stock: 0,
-                selling_price: 0,
-              },
-            ])
-            .select()
-            .single()
-          productId = newProd?.id
-        }
-
-        if (productId) {
-          await supabase.from('sales_history').insert([
-            {
-              store_id: store.id,
-              product_id: productId,
-              quantity_sold,
-              sale_date,
-              total_amount,
-            },
-          ])
-          salesCount++
-        }
-      }
-
-      await fetch('/api/usage/log', {
+      const res = await fetch('/api/simulations/process', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          store_id: store.id,
-          action_type: 'import_spreadsheets',
-          details: `Importação concluída: ${stockCount} itens de estoque e ${salesCount} vendas`,
+          storeId: store.id,
+          simId,
+          simTitle,
+          stockData,
+          salesData,
         }),
       })
 
-      setImportSummary(`Sucesso! ${stockCount} itens de estoque e ${salesCount} registos de vendas gravados. A redirecionar...`)
+      const json = await res.json()
+      if (!res.ok) {
+        alert(json.error || 'Erro ao processar simulação.')
+        setProcessing(false)
+        return
+      }
+
+      setImportSummary(
+        `Simulação "${json.simTitle}" concluída! ${json.productsCount} produtos analisados e salvos no histórico. A redirecionar...`
+      )
       setTimeout(() => {
         window.location.href = '/'
-      }, 1500)
+      }, 1200)
     } catch (err: any) {
       alert(`Erro na importação: ${err.message}`)
       setProcessing(false)
@@ -225,7 +135,7 @@ export default function ImportPage() {
         <div className="bg-white rounded-2xl border border-red-200 p-8 max-w-md text-center shadow-sm">
           <h1 className="text-lg font-extrabold text-red-700 mb-2">Acesso Suspenso por Pendência Financeira</h1>
           <p className="text-xs text-gray-600 mb-6">
-            Regularize sua mensalidade vencida no painel inicial para liberar novas importações.
+            Regularize sua mensalidade vencida no painel inicial para liberar novas simulações.
           </p>
           <a href="/" className="bg-emerald-700 text-white font-semibold py-2.5 px-5 rounded-xl text-xs">
             Ir para Pagamento Pix
@@ -235,23 +145,40 @@ export default function ImportPage() {
     )
   }
 
+  const maxProdLabel = planInfo?.isUnlimitedProducts ? 'Ilimitados' : `${planInfo?.max_products || 150} produtos/simulação`
+  const maxSimLabel = planInfo?.isUnlimitedSimulations ? 'Ilimitadas' : `${monthSimulations} / ${planInfo?.max_simulations || 4} no mês`
+
   return (
     <main className="min-h-screen bg-[#F8F9FA] p-8 text-[#1A1A1A]">
       <div className="max-w-5xl mx-auto">
         <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <div>
-            <h1 className="text-xl font-extrabold text-emerald-900">Importação de Estoque e Vendas</h1>
+            <h1 className="text-xl font-extrabold text-emerald-900">Nova Simulação de Compras</h1>
             <p className="text-xs text-gray-500 mt-1">
-              Capacidade do plano {planInfo?.name || 'Starter'}:{' '}
-              <span className="font-bold text-gray-800">
-                {currentProductsCount} / {planInfo?.max_products || 500} SKUs utilizados
-              </span>
+              Plano <strong className="text-gray-800">{planInfo?.name || 'Basic'}</strong> • Capacidade:{' '}
+              <span className="font-bold text-emerald-800">{maxProdLabel}</span> • Simulações:{' '}
+              <span className="font-bold text-gray-800">{maxSimLabel}</span>
             </p>
           </div>
           <a href="/" className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 px-4 rounded-xl text-xs">
             Voltar ao Dashboard
           </a>
         </header>
+
+        {!simId && (
+          <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 mb-6">
+            <label className="text-xs font-bold text-gray-700 block mb-2">
+              Nome / Identificação desta Simulação (opcional)
+            </label>
+            <input
+              type="text"
+              value={simTitle}
+              onChange={(e) => setSimTitle(e.target.value)}
+              placeholder="Ex: Compra Semanal - 2ª Semana Dezembro"
+              className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-xs outline-none focus:border-emerald-700"
+            />
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
           <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100">
@@ -299,7 +226,7 @@ export default function ImportPage() {
 
         {(stockData.length > 0 || salesData.length > 0) && (
           <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100">
-            <h3 className="text-base font-bold text-gray-800 mb-4">Pré-visualização</h3>
+            <h3 className="text-base font-bold text-gray-800 mb-4">Pré-visualização da Rodada</h3>
             {stockData.length > 0 && (
               <p className="text-xs text-emerald-800 font-semibold mb-3">Estoque carregado: {stockData.length} itens</p>
             )}
@@ -311,7 +238,7 @@ export default function ImportPage() {
               disabled={processing}
               className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-4 rounded-xl shadow-md text-sm cursor-pointer disabled:opacity-50"
             >
-              {processing ? 'A processar e a gravar...' : 'Confirmar Importação'}
+              {processing ? 'A processar simulação e arquivar resultado...' : 'Gerar Nova Simulação'}
             </button>
           </div>
         )}

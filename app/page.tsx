@@ -275,12 +275,33 @@ export default function Home() {
   }
 
   const fetchInventory = async (storeId: string, simId: string, currentLeadTime: number) => {
+    let simQuery = supabase
+      .from('inventory_simulations')
+      .select('*')
+      .eq('store_id', storeId)
+      .order('created_at', { ascending: false })
+
+    if (simId && simId !== 'all') {
+      simQuery = simQuery.eq('id', simId)
+    } else {
+      simQuery = simQuery.limit(1)
+    }
+
+    const { data: simRows } = await simQuery
+    const activeSim = simRows?.[0]
+
+    if (activeSim?.snapshot?.rawProducts && Array.isArray(activeSim.snapshot.rawProducts)) {
+      const summary = buildInventoryPrediction(activeSim.snapshot.rawProducts, currentLeadTime)
+      setPrediction(summary)
+      return
+    }
+
     let query = supabase
       .from('products')
       .select('*, sales_history(quantity_sold, sale_date), inventory_simulations(title)')
       .eq('store_id', storeId)
 
-    if (simId !== 'all') query = query.eq('simulation_id', simId)
+    if (simId && simId !== 'all') query = query.eq('simulation_id', simId)
     const { data: productData } = await query
 
     if (productData) {
