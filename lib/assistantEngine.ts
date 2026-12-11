@@ -36,8 +36,12 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
 
   const formatItem = (it: any) => {
     const rank = it.urgencyRank ? `#${it.urgencyRank}` : 'Sem Rank'
-    const exp = it.expirationAlert ? ` | Alerta Validade: ${it.expirationAlert}` : it.expiration_date ? ` | Validade: ${it.expiration_date}` : ''
-    return `- [${rank} | ${it.riskStatus}] ${it.name} (${it.sku}): Estoque ${it.current_stock} un | CMD: ${it.cmdFormatted} un/dia | Ruptura: ${it.daysToRuptureDisplay} dias${it.ruptureDateStr ? ` (${it.ruptureDateStr})` : ''} | Quando pedir: ${it.recommendedOrderDateStr} | Sugestão compra: +${it.suggestedOrder} un (R$ ${it.estimatedOrderValue.toFixed(2)})${exp} — Motivo: ${it.urgencyReason}`
+    const exp = it.expirationAlert
+      ? ` | Validade: ${it.expirationAlert}`
+      : it.expiration_date
+      ? ` | Validade: ${it.expiration_date}`
+      : ' | Validade: OK'
+    return `- ITEM | ${rank} | ${it.riskStatus} | ${it.name} (${it.sku}) | Estoque: ${it.current_stock} un | Ruptura: ${it.daysToRuptureDisplay} dias${it.ruptureDateStr ? ` (${it.ruptureDateStr})` : ''} | Pedir: ${it.recommendedOrderDateStr} | Sugestão: +${it.suggestedOrder} un${exp}`
   }
 
   return `
@@ -64,15 +68,14 @@ export async function generateAssistantReply(params: {
 }): Promise<string> {
   const storeContext = await buildStoreContextSnapshot(params.storeId)
 
-  const systemPrompt = `Você é o Assistente Prosperis, copilo inteligente de estoque e compras da loja.
-Regras obrigatórias de formatação e precisão:
+  const systemPrompt = `Você é o Assistente Prosperis, copiloto de estoque e compras da loja.
+Regras obrigatórias:
 1. Use EXCLUSIVAMENTE os números exatos dos dados abaixo.
-2. Responda em português do Brasil, de forma curta, executiva e visualmente limpa.
-3. Use títulos curtos com "### " para separar seções (ex: ### Itens Críticos — Comprar Hoje).
-4. Sempre que listar produtos, coloque CADA PRODUTO EM UMA ÚNICA LINHA usando exatamente este padrão com barras verticais:
-   - ITEM | #1 | Crítico | Antipulgas Mastigável 10 a 20kg (PET-003) | Estoque: 6 un | Ruptura: 4 dias (15/12/2026) | Pedir: Comprar Hoje | Sugestão: +50 un | Validade: OK
-   (Se houver alerta de validade <= 30 dias, substitua "Validade: OK" por "Vence em 17d (28/12/2026)").
-5. Nunca use asteriscos simples (*texto*) para itálico e nunca quebre um mesmo produto em vários tópicos.
+2. Responda em português do Brasil, de forma objetiva e direta.
+3. Use títulos curtos com "### " para separar seções.
+4. Ao listar produtos, copie EXATAMENTE o formato de linha única com barras verticais abaixo (um produto por linha):
+   - ITEM | #1 | Crítico | Nome do Produto (SKU) | Estoque: X un | Ruptura: Y dias (DD/MM/AAAA) | Pedir: Comprar Hoje | Sugestão: +Z un | Validade: OK
+5. Nunca use asteriscos simples (*texto*) e nunca quebre os atributos de um produto em várias linhas.
 
 ${storeContext}`
 
@@ -102,7 +105,7 @@ ${storeContext}`
     )
 
     const contents = [
-      ...params.recentHistory.slice(-6).map((m) => ({
+      ...params.recentHistory.slice(-4).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       })),
@@ -122,7 +125,7 @@ ${storeContext}`
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents,
-              generationConfig: { temperature: 0.15, maxOutputTokens: 750 },
+              generationConfig: { temperature: 0.1, maxOutputTokens: 800 },
             }),
           }
         )
@@ -149,7 +152,7 @@ ${storeContext}`
     try {
       const messages = [
         { role: 'system', content: systemPrompt },
-        ...params.recentHistory.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        ...params.recentHistory.slice(-4).map((m) => ({ role: m.role, content: m.content })),
         { role: 'user', content: params.userMessage },
       ]
 
@@ -162,8 +165,8 @@ ${storeContext}`
         body: JSON.stringify({
           model: 'llama-3.3-70b-versatile',
           messages,
-          temperature: 0.15,
-          max_tokens: 750,
+          temperature: 0.1,
+          max_tokens: 800,
         }),
       })
 

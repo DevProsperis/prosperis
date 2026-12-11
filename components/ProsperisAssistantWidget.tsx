@@ -16,6 +16,14 @@ const QUICK_PROMPTS = [
   'Quais itens estão parados sem giro?',
 ]
 
+interface ParsedCard {
+  rank: string
+  status: string
+  title: string
+  metrics: Array<{ label: string; value: string }>
+  expiryAlert?: string
+}
+
 function renderInlineFormatting(text: string) {
   const cleaned = text.replace(/(?<!\*)\*(?!\*)([^*]+)(?<!\*)\*(?!\*)/g, '$1')
   const parts = cleaned.split(/(\*\*[^*]+\*\*)/g)
@@ -31,45 +39,33 @@ function renderInlineFormatting(text: string) {
   })
 }
 
-function ProductMiniCard({ rawLine }: { rawLine: string }) {
-  const cols = rawLine
-    .replace(/^-\s*ITEM\s*\|\s*/i, '')
-    .split('|')
-    .map((c) => c.trim())
-
-  const rank = cols[0] || '#1'
-  const status = cols[1] || 'Crítico'
-  const title = cols[2] || ''
-  const metrics = cols.slice(3).filter((c) => !/^validade:\s*ok$/i.test(c))
-  const expiryAlert = metrics.find((m) => /vence|vencido|validade/i.test(m))
-  const statChips = metrics.filter((m) => !/vence|vencido|validade/i.test(m))
-
-  const isCritical = /cr[ií]tico|zerado/i.test(status)
-  const isAttention = /aten[cç][aã]o/i.test(status)
+function ProductCard({ card }: { card: ParsedCard }) {
+  const isCritical = /cr[ií]tico|zerado/i.test(card.status)
+  const isAttention = /aten[cç][aã]o/i.test(card.status)
 
   const badgeStyle = isCritical
     ? 'bg-red-600 text-white'
     : isAttention
     ? 'bg-amber-500 text-white'
-    : 'bg-blue-900 text-white'
+    : 'bg-blue-950 text-white'
 
-  const cardBorder = isCritical
-    ? 'border-red-200/90 bg-gradient-to-br from-white to-red-50/40'
+  const borderStyle = isCritical
+    ? 'border-red-200 bg-red-50/30'
     : isAttention
-    ? 'border-amber-200/90 bg-gradient-to-br from-white to-amber-50/40'
+    ? 'border-amber-200 bg-amber-50/30'
     : 'border-gray-200 bg-white'
 
   return (
-    <div className={`rounded-xl border p-3 shadow-2xs transition-all ${cardBorder}`}>
+    <div className={`rounded-xl border p-3 shadow-2xs ${borderStyle}`}>
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-start gap-2 min-w-0">
           <span
-            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md shrink-0 ${badgeStyle}`}
+            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md shrink-0 mt-0.5 ${badgeStyle}`}
           >
-            {rank}
+            {card.rank}
           </span>
-          <h4 className="text-[12px] font-bold text-gray-900 leading-snug truncate" title={title}>
-            {title}
+          <h4 className="text-[12px] font-bold text-gray-900 leading-snug">
+            {card.title}
           </h4>
         </div>
         <span
@@ -81,80 +77,188 @@ function ProductMiniCard({ rawLine }: { rawLine: string }) {
               : 'bg-gray-100 text-gray-700'
           }`}
         >
-          {status}
+          {card.status}
         </span>
       </div>
 
-      {statChips.length > 0 && (
+      {card.metrics.length > 0 && (
         <div className="grid grid-cols-2 gap-1.5 mt-2.5">
-          {statChips.map((chip, idx) => {
-            const [label, ...rest] = chip.split(':')
-            const val = rest.join(':').trim()
-            const isHighlight = /comprar hoje|\+\d+/i.test(val)
+          {card.metrics.map((m, idx) => {
+            const isBuyNow = /comprar hoje/i.test(m.value)
+            const isQty = /^\+\d+/.test(m.value)
             return (
               <div
                 key={idx}
-                className="bg-white/90 border border-gray-200/70 rounded-lg px-2 py-1 flex flex-col"
+                className="bg-white border border-gray-200/80 rounded-lg px-2.5 py-1.5"
               >
-                <span className="text-[9.5px] font-semibold uppercase tracking-wide text-gray-400">
-                  {label}
-                </span>
-                <span
-                  className={`text-[11px] font-bold ${
-                    isHighlight ? 'text-emerald-700' : 'text-gray-800'
+                <div className="text-[9.5px] font-semibold uppercase tracking-wider text-gray-400">
+                  {m.label}
+                </div>
+                <div
+                  className={`text-[11px] font-bold mt-0.5 ${
+                    isBuyNow
+                      ? 'text-red-700'
+                      : isQty
+                      ? 'text-emerald-700'
+                      : 'text-gray-800'
                   }`}
                 >
-                  {val || label}
-                </span>
+                  {m.value}
+                </div>
               </div>
             )
           })}
         </div>
       )}
 
-      {expiryAlert && (
-        <div className="mt-2 text-[10.5px] font-semibold text-amber-800 bg-amber-100/70 border border-amber-200 rounded-lg px-2.5 py-1 flex items-center gap-1.5">
+      {card.expiryAlert && (
+        <div className="mt-2 text-[10.5px] font-semibold text-amber-900 bg-amber-100/80 border border-amber-200 rounded-lg px-2.5 py-1 flex items-center gap-1.5">
           <span>⚠️</span>
-          <span>{expiryAlert}</span>
+          <span>{card.expiryAlert}</span>
         </div>
       )}
     </div>
   )
 }
 
+type RenderBlock =
+  | { type: 'heading'; text: string }
+  | { type: 'card'; card: ParsedCard }
+  | { type: 'bullet'; text: string }
+  | { type: 'paragraph'; text: string }
+
+function parseMessageBlocks(content: string): RenderBlock[] {
+  const rawLines = content.split('\n').map((l) => l.trim()).filter(Boolean)
+  const blocks: RenderBlock[] = []
+
+  let i = 0
+  while (i < rawLines.length) {
+    const line = rawLines[i]
+
+    // 1. Formato estruturado em linha única (- ITEM | #1 | Crítico | ...)
+    if (/^-\s*ITEM\s*\|/i.test(line)) {
+      const cols = line
+        .replace(/^-\s*ITEM\s*\|\s*/i, '')
+        .split('|')
+        .map((c) => c.trim())
+      const rank = cols[0] || '#1'
+      const status = cols[1] || 'Crítico'
+      const title = cols[2] || ''
+      const rest = cols.slice(3).filter((c) => !/^validade:\s*ok$/i.test(c))
+      const expiryRaw = rest.find((c) => /vence|vencido|validade/i.test(c))
+      const metrics = rest
+        .filter((c) => !/vence|vencido|validade/i.test(c))
+        .map((c) => {
+          const [k, ...v] = c.split(':')
+          return { label: k.trim(), value: v.join(':').trim() }
+        })
+
+      blocks.push({
+        type: 'card',
+        card: {
+          rank,
+          status,
+          title,
+          metrics,
+          expiryAlert: expiryRaw?.replace(/^validade:\s*/i, ''),
+        },
+      })
+      i++
+      continue
+    }
+
+    // 2. Formato agrupado multi-linha (#1 | Crítico - Nome ... seguido de Estoque:, Ruptura:, etc.)
+    const cleanBullet = line.replace(/^(\*|-|•)\s+/, '').replace(/\*\*/g, '')
+    const headerMatch = cleanBullet.match(/^(#\d+|Sem Rank)\s*\|\s*([^-\n]+?)\s*-\s*(.+)$/i)
+    if (headerMatch) {
+      const rank = headerMatch[1].trim()
+      const status = headerMatch[2].trim()
+      let title = headerMatch[3].trim()
+      let expiryAlert: string | undefined
+
+      const expInTitle = title.match(/\((?:Alerta de validade:\s*)?([^)]*(?:Vence|Vencido)[^)]*)\)/i)
+      if (expInTitle) {
+        expiryAlert = expInTitle[1].trim()
+        title = title.replace(expInTitle[0], '').replace(/\*+/g, '').trim()
+      }
+
+      const metrics: Array<{ label: string; value: string }> = []
+      let j = i + 1
+      while (j < rawLines.length) {
+        const sub = rawLines[j].replace(/^(\*|-|•)\s+/, '').replace(/\*\*/g, '').trim()
+        if (/^(Estoque|Ruptura(?: em dias)?|Quando pedir|Pedir|Sugest[ãa]o(?: de compra)?|CMD):/i.test(sub)) {
+          const [k, ...v] = sub.split(':')
+          const shortLabel = k
+            .replace(/Ruptura em dias/i, 'Ruptura')
+            .replace(/Sugest[ãa]o de compra/i, 'Sugestão')
+            .replace(/Quando pedir/i, 'Pedir')
+            .trim()
+          metrics.push({ label: shortLabel, value: v.join(':').trim() })
+          j++
+        } else {
+          break
+        }
+      }
+
+      blocks.push({
+        type: 'card',
+        card: { rank, status, title, metrics, expiryAlert },
+      })
+      i = j
+      continue
+    }
+
+    // 3. Título (### ou ##)
+    if (line.startsWith('### ') || line.startsWith('## ')) {
+      blocks.push({
+        type: 'heading',
+        text: line.replace(/^#{2,3}\s+/, '').replace(/\*\*/g, ''),
+      })
+      i++
+      continue
+    }
+
+    // 4. Bullet simples
+    if (/^(\*|-|•)\s+/.test(line)) {
+      blocks.push({
+        type: 'bullet',
+        text: line.replace(/^(\*|-|•)\s+/, ''),
+      })
+      i++
+      continue
+    }
+
+    // 5. Parágrafo
+    blocks.push({ type: 'paragraph', text: line })
+    i++
+  }
+
+  return blocks
+}
+
 function FormattedAssistantMessage({ content }: { content: string }) {
-  const lines = content.split('\n')
+  const blocks = parseMessageBlocks(content)
 
   return (
-    <div className="space-y-2 text-[12.5px] leading-relaxed text-gray-700">
-      {lines.map((rawLine, idx) => {
-        const line = rawLine.trim()
-        if (!line) return null
-
-        // Card estruturado de produto
-        if (/^-\s*ITEM\s*\|/i.test(line)) {
-          return <ProductMiniCard key={idx} rawLine={line} />
-        }
-
-        // Cabeçalhos (### ou ##)
-        if (line.startsWith('### ') || line.startsWith('## ')) {
-          const title = line.replace(/^#{2,3}\s+/, '').replace(/\*\*/g, '')
+    <div className="space-y-2.5 text-[12.5px] leading-relaxed text-gray-700">
+      {blocks.map((b, idx) => {
+        if (b.type === 'heading') {
           return (
             <div
               key={idx}
-              className="flex items-center gap-2 pt-1 pb-0.5 border-b border-gray-200/80"
+              className="flex items-center gap-2 pt-1 pb-1 border-b border-gray-200"
             >
               <span className="w-1.5 h-3.5 rounded-full bg-blue-950" />
               <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-950">
-                {title}
+                {b.text}
               </span>
             </div>
           )
         }
-
-        // Bullet points comuns
-        if (/^(\*|-|•)\s+/.test(line)) {
-          const cleanItem = line.replace(/^(\*|-|•)\s+/, '')
+        if (b.type === 'card') {
+          return <ProductCard key={idx} card={b.card} />
+        }
+        if (b.type === 'bullet') {
           return (
             <div
               key={idx}
@@ -162,15 +266,14 @@ function FormattedAssistantMessage({ content }: { content: string }) {
             >
               <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
               <div className="flex-1 text-gray-700 leading-snug">
-                {renderInlineFormatting(cleanItem)}
+                {renderInlineFormatting(b.text)}
               </div>
             </div>
           )
         }
-
         return (
           <p key={idx} className="text-[12px] text-gray-700 leading-relaxed">
-            {renderInlineFormatting(line)}
+            {renderInlineFormatting(b.text)}
           </p>
         )
       })}
