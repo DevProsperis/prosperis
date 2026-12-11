@@ -15,6 +15,30 @@ export default function UserMonitoramentoPage() {
   const userId = params.id as string
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  const [resetting, setResetting] = useState(false)
+
+  const handleResetUsage = async () => {
+    if (!data?.store?.id) return
+    if (!confirm("Zerar o consumo mensal de simulações e perguntas da IA desta loja para reiniciar testes?")) return
+    setResetting(true)
+    try {
+      const adminPass = sessionStorage.getItem("prosperis_admin_pass") || ""
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-password": adminPass,
+        },
+        body: JSON.stringify({ action: "reset_monthly_usage", store_id: data.store.id }),
+      })
+      if (res.ok) {
+        await load()
+        alert("Consumo mensal zerado com sucesso!")
+      }
+    } finally {
+      setResetting(false)
+    }
+  }
 
   const load = useCallback(async () => {
     const adminPass = sessionStorage.getItem('prosperis_admin_pass') || ''
@@ -149,9 +173,19 @@ export default function UserMonitoramentoPage() {
               Atualizado automaticamente conforme o cliente gera simulações ou consulta o Assistente IA.
             </p>
           </div>
-          <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 self-start">
-            Plano {rules.name}
-          </span>
+          <div className="flex items-center gap-2 self-start">
+            <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+              Plano {rules.name}
+            </span>
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={handleResetUsage}
+              className="text-[11px] font-bold px-3 py-1 rounded-full bg-gray-100 hover:bg-red-50 text-gray-700 hover:text-red-700 border border-gray-200 cursor-pointer transition-colors"
+            >
+              {resetting ? "Zerando..." : "Zerar Consumo do Mês"}
+            </button>
+          </div>
         </div>
 
         <div>

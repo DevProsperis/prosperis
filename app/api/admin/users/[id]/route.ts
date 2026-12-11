@@ -246,6 +246,36 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true, store_id: storeId })
     }
 
+    if (body.action === 'reset_monthly_usage') {
+      const { store_id } = body
+      if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
+
+      const now = new Date()
+      const brNow = new Date(now.getTime() - 3 * 60 * 60 * 1000)
+      const monthStartIso = new Date(Date.UTC(brNow.getUTCFullYear(), brNow.getUTCMonth(), 1, 3, 0, 0)).toISOString()
+
+      await Promise.all([
+        admin
+          .from('inventory_simulations')
+          .delete()
+          .eq('store_id', store_id)
+          .gte('created_at', monthStartIso),
+        admin
+          .from('usage_logs')
+          .delete()
+          .eq('store_id', store_id)
+          .in('action_type', ['create_simulation', 'reimport_spreadsheets', 'import_spreadsheets'])
+          .gte('created_at', monthStartIso),
+        admin
+          .from('assistant_messages')
+          .delete()
+          .eq('store_id', store_id)
+          .gte('created_at', monthStartIso),
+      ])
+
+      return NextResponse.json({ success: true })
+    }
+
     if (body.action === 'update_subscription') {
       const { store_id, plan_id, plan_name, amount, status, payment_method, due_day } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
@@ -268,6 +298,22 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       if (due_day) {
         await admin.from('stores').update({ due_day: Number(due_day) }).eq('id', store_id)
       }
+
+      // Atualiza automaticamente parcelas futuras em aberto com o novo plano e valor
+      const todayStr = new Date().toISOString().split('T')[0]
+      await admin
+        .from('payment_transactions')
+        .update({
+          plan_name,
+          amount: Number(amount || 0),
+          mp_payment_id: null,
+          mp_qr_code: null,
+          mp_qr_code_base64: null,
+          mp_ticket_url: null,
+        })
+        .eq('store_id', store_id)
+        .eq('status', 'open')
+        .gte('due_date', todayStr)
 
       return NextResponse.json({ success: true })
     }
