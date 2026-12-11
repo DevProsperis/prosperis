@@ -81,6 +81,27 @@ ${catalogLines.join('\n') || 'Nenhum produto cadastrado ainda.'}
 `.trim()
 }
 
+async function discoverAvailableGeminiModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    )
+    if (!res.ok) return []
+    const data = await res.json().catch(() => ({}))
+    const models = Array.isArray(data?.models) ? data.models : []
+    return models
+      .filter(
+        (m: any) =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          String(m.name || '').includes('flash')
+      )
+      .map((m: any) => String(m.name).replace(/^models\//, ''))
+  } catch {
+    return []
+  }
+}
+
 export async function generateAssistantReply(params: {
   storeId: string
   userMessage: string
@@ -111,7 +132,7 @@ ${storeContext}`
   const errors: string[] = []
 
   if (geminiKey) {
-    const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']
+    const preferredModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3-flash-preview']
     const contents = [
       ...params.recentHistory.slice(-8).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
@@ -120,7 +141,7 @@ ${storeContext}`
       { role: 'user', parts: [{ text: params.userMessage }] },
     ]
 
-    for (const model of geminiModels) {
+    const tryGeminiModel = async (model: string): Promise<string | null> => {
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -145,6 +166,20 @@ ${storeContext}`
       } catch (e: any) {
         errors.push(`Gemini (${model}): ${e.message}`)
       }
+      return null
+    }
+
+    for (const model of preferredModels) {
+      const reply = await tryGeminiModel(model)
+      if (reply) return reply
+    }
+
+    // Se nenhum dos modelos preferidos responder, consulta os modelos Flash ativos na chave
+    const discovered = await discoverAvailableGeminiModels(geminiKey)
+    for (const model of discovered) {
+      if (preferredModels.includes(model)) continue
+      const reply = await tryGeminiModel(model)
+      if (reply) return reply
     }
   }
 
@@ -183,7 +218,7 @@ ${storeContext}`
   }
 
   if (!geminiKey && !groqKey) {
-    return 'Nenhuma variável de ambiente de IA foi detectada no servidor (GEMINI_API_KEY, GOOGLE_API_KEY ou GROQ_API_KEY). Verifique se a variável está marcada para Production na Vercel e faça um novo Deploy.'
+    return 'Nenhuma variável de ambiente de IA foi detectada no servidor (GEMINI_API_KEY, GOOGLE_API_KEY ou GROQ_API_KEY).'
   }
 
   return `A chave de API foi encontrada no servidor, mas o provedor recusou a chamada:\n${errors.join('\n')}`
