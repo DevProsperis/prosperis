@@ -315,13 +315,6 @@ export default function Home() {
   }
 
   useEffect(() => {
-    try {
-      sessionStorage.setItem("prosperis_billing_blocked", effectiveBlocked ? "1" : "0");
-      window.dispatchEvent(new CustomEvent("prosperis:billing-lock", { detail: { blocked: effectiveBlocked } }));
-    } catch {}
-  }, [effectiveBlocked]);
-
-  useEffect(() => {
     const activeObj = simulations.find((s: any) => s.id === selectedSimId) || simulations[0] || null;
     const payload = {
       simulationId: selectedSimId || "all",
@@ -820,6 +813,13 @@ export default function Home() {
   const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
   const isPastGrace = Boolean(graceLimitStr && todayStr > graceLimitStr)
   const effectiveBlocked = Boolean(isBlocked || isPastGrace)
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("prosperis_billing_blocked", effectiveBlocked ? "1" : "0");
+      window.dispatchEvent(new CustomEvent("prosperis:billing-lock", { detail: { blocked: effectiveBlocked } }));
+    } catch {}
+  }, [effectiveBlocked]);
 
   return (
     <main className="min-h-screen p-8">
