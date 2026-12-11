@@ -233,12 +233,20 @@ export default function AccountPage() {
               Acompanhe o uso mensal dos recursos em tempo real, altere seu plano ou atualize os dados da loja.
             </p>
           </div>
-          <a
-            href="/"
-            className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 px-4 rounded-xl text-xs"
-          >
-            Voltar ao Dashboard
-          </a>
+          <div className="flex items-center gap-2.5">
+            <a
+              href="/pagamentos"
+              className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold py-2 px-4 rounded-xl text-xs"
+            >
+              Pagamentos
+            </a>
+            <a
+              href="/"
+              className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold py-2 px-4 rounded-xl text-xs"
+            >
+              Voltar ao Dashboard
+            </a>
+          </div>
         </header>
 
         {/* Mostradores em Tempo Real */}

@@ -807,9 +807,10 @@ export default function Home() {
   const items = prediction?.items || []
   const criticalCount = prediction?.immediateBuy.length || 0
 
-  const nextInvoice = openInvoices.length > 0 ? openInvoices[0] : null
-  const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
   const todayStr = new Date().toISOString().split('T')[0]
+  const releasedInvoices = openInvoices.filter((inv: any) => inv?.due_date && todayStr >= String(inv.due_date).split('T')[0])
+  const nextInvoice = releasedInvoices.length > 0 ? releasedInvoices[0] : null
+  const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
   const isPastGrace = Boolean(graceLimitStr && todayStr > graceLimitStr)
 
   return (
@@ -834,6 +835,12 @@ export default function Home() {
                 </button>
                 <a href="/simulations" className="bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold py-2 px-4 rounded-xl text-xs">
                   Gerir Simulações (15d)
+                </a>
+                <a href="/pagamentos" className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold py-2 px-4 rounded-xl text-xs flex items-center gap-1.5">
+                  <span>Pagamentos</span>
+                  {releasedInvoices.length > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+                  )}
                 </a>
                 <a href="/account" className="bg-gray-100 hover:bg-gray-200 text-gray-800 font-semibold py-2 px-4 rounded-xl text-xs">
                   Minha Conta
