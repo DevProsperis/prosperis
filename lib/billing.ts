@@ -1,42 +1,38 @@
-export interface DateParts {
+export interface BrazilDateParts {
   year: number
-  month: number // 1 a 12
-  day: number   // 1 a 31
+  month: number // 1-12
+  day: number   // 1-31
 }
 
-export interface MonthlyInvoicePlan {
-  reference_month: string // YYYY-MM
-  due_date: string        // YYYY-MM-DD
+export interface ScheduleItem {
+  reference_month: string
+  due_date: string
   amount: number
   status: 'open' | 'waived'
   notes: string
-  is_proportional: boolean
-  billable_days: number
-  days_in_month: number
+  isProRata: boolean
+  daysCharged?: number
+  daysInMonth?: number
 }
 
-export function getBrazilDateParts(isoDate?: string | null): DateParts {
-  const date = isoDate ? new Date(isoDate) : new Date()
-  try {
-    const formatted = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Sao_Paulo',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(date)
-    const [y, m, d] = formatted.split('-').map(Number)
-    if (y && m && d) return { year: y, month: m, day: d }
-  } catch {
-    // fallback UTC
-  }
-  return {
-    year: date.getUTCFullYear(),
-    month: date.getUTCMonth() + 1,
-    day: date.getUTCDate(),
-  }
+export function getBrazilDateParts(isoString?: string | null): BrazilDateParts {
+  const date = isoString ? new Date(isoString) : new Date()
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
+  const formatted = formatter.format(date) // YYYY-MM-DD
+  const [y, m, d] = formatted.split('-').map(Number)
+  return { year: y, month: m, day: d }
 }
 
-export function addDaysToParts(parts: DateParts, daysToAdd: number): DateParts {
+export function getDaysInMonth(year: number, month1To12: number): number {
+  return new Date(Date.UTC(year, month1To12, 0)).getUTCDate()
+}
+
+export function addDaysUTC(parts: BrazilDateParts, daysToAdd: number): BrazilDateParts {
   const dt = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + daysToAdd))
   return {
     year: dt.getUTCFullYear(),
@@ -45,36 +41,15 @@ export function addDaysToParts(parts: DateParts, daysToAdd: number): DateParts {
   }
 }
 
-export function getDaysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+export function formatISODate(parts: BrazilDateParts): string {
+  const y = String(parts.year)
+  const m = String(parts.month).padStart(2, '0')
+  const d = String(parts.day).padStart(2, '0')
+  return `${y}-${m}-${d}`
 }
 
-export function toYearMonth(parts: { year: number; month: number }): string {
-  return `${parts.year}-${String(parts.month).padStart(2, '0')}`
-}
-
-export function toDateString(parts: DateParts): string {
-  return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`
-}
-
-export function getTrialSummary(createdAtIso: string | null | undefined, monthlyPrice: number) {
-  const createdParts = getBrazilDateParts(createdAtIso)
-  const billingStartParts = addDaysToParts(createdParts, 7)
-  const daysInBillingMonth = getDaysInMonth(billingStartParts.year, billingStartParts.month)
-  const billableDays = Math.max(1, daysInBillingMonth - billingStartParts.day + 1)
-  const proRataAmount = Number(((Number(monthlyPrice || 0) / daysInBillingMonth) * billableDays).toFixed(2))
-
-  return {
-    createdParts,
-    createdYearMonth: toYearMonth(createdParts),
-    createdDateStr: toDateString(createdParts),
-    billingStartParts,
-    billingStartYearMonth: toYearMonth(billingStartParts),
-    billingStartDateStr: toDateString(billingStartParts),
-    daysInBillingMonth,
-    billableDays,
-    proRataAmount,
-  }
+export function formatRefMonth(year: number, month1To12: number): string {
+  return `${year}-${String(month1To12).padStart(2, '0')}`
 }
 
 export function buildYearScheduleForUser(params: {
@@ -82,82 +57,105 @@ export function buildYearScheduleForUser(params: {
   targetYear: number
   monthlyPrice: number
   dueDay: number
-  singleMonth?: number | null
-}): { error?: string; items: MonthlyInvoicePlan[] } {
-  const { createdAtIso, targetYear, monthlyPrice, dueDay, singleMonth } = params
-  const summary = getTrialSummary(createdAtIso, monthlyPrice)
-  const safeDueDay = Math.min(28, Math.max(1, Number(dueDay || 10)))
+}): {
+  trialEndParts: BrazilDateParts
+  firstBillingParts: BrazilDateParts
+  firstBillingAmount: number
+  firstBillingDays: number
+  firstBillingMonthDays: number
+  items: ScheduleItem[]
+} {
+  const createdParts = getBrazilDateParts(params.createdAtIso)
+  const trialEndParts = addDaysUTC(createdParts, 7)
+  const firstBillingParts = trialEndParts
 
-  if (targetYear < summary.createdParts.year) {
-    return {
-      error: `O usuário foi cadastrado em ${String(summary.createdParts.month).padStart(2, '0')}/${summary.createdParts.year}. Não é possível gerar mensalidades para anos anteriores.`,
-      items: [],
+  // Modelo A: Pró-rata até o fim do mês civil sem contar o dia de término dos 7 dias grátis
+  // Ex.: Cadastro 10/12 -> Fim teste 17/12 -> 31 - 17 = 14 dias
+  // Ex.: Cadastro 04/11 -> Fim teste 11/11 -> 30 - 11 = 19 dias
+  const daysInFirstMonth = getDaysInMonth(firstBillingParts.year, firstBillingParts.month)
+  const remainingDays = Math.max(0, daysInFirstMonth - firstBillingParts.day)
+  const firstBillingAmount = Number(
+    ((params.monthlyPrice / daysInFirstMonth) * remainingDays).toFixed(2)
+  )
+
+  const items: ScheduleItem[] = []
+  const safeDueDay = Math.min(Math.max(Number(params.dueDay) || 10, 1), 28)
+
+  for (let m = 1; m <= 12; m++) {
+    const refMonth = formatRefMonth(params.targetYear, m)
+
+    // Meses anteriores ao cadastro não são gerados (Pré-cadastro)
+    if (
+      params.targetYear < createdParts.year ||
+      (params.targetYear === createdParts.year && m < createdParts.month)
+    ) {
+      continue
     }
-  }
 
-  const startMonth = targetYear === summary.createdParts.year ? summary.createdParts.month : 1
-  const months = singleMonth ? [Number(singleMonth)] : Array.from({ length: 12 - startMonth + 1 }, (_, i) => startMonth + i)
-
-  if (singleMonth && targetYear === summary.createdParts.year && Number(singleMonth) < summary.createdParts.month) {
-    return {
-      error: `Este mês é anterior ao cadastro do usuário (${String(summary.createdParts.month).padStart(2, '0')}/${summary.createdParts.year}).`,
-      items: [],
+    // Mês em que os 7 dias grátis terminam -> 1ª mensalidade proporcional (Modelo A)
+    if (params.targetYear === firstBillingParts.year && m === firstBillingParts.month) {
+      const dueDateStr = formatISODate(firstBillingParts)
+      if (remainingDays === 0 || firstBillingAmount <= 0) {
+        items.push({
+          reference_month: refMonth,
+          due_date: dueDateStr,
+          amount: 0,
+          status: 'waived',
+          notes: 'Período gratuito de 7 dias até o fechamento do mês',
+          isProRata: true,
+          daysCharged: 0,
+          daysInMonth: daysInFirstMonth,
+        })
+      } else {
+        items.push({
+          reference_month: refMonth,
+          due_date: dueDateStr,
+          amount: firstBillingAmount,
+          status: 'open',
+          notes: `1ª mensalidade proporcional (${remainingDays}/${daysInFirstMonth} dias após 7 dias grátis)`,
+          isProRata: true,
+          daysCharged: remainingDays,
+          daysInMonth: daysInFirstMonth,
+        })
+      }
+      continue
     }
-  }
 
-  const items: MonthlyInvoicePlan[] = []
-
-  for (const m of months) {
-    const mm = String(m).padStart(2, '0')
-    const refMonth = `${targetYear}-${mm}`
-    const daysInMonth = getDaysInMonth(targetYear, m)
-    const standardDueDate = `${refMonth}-${String(safeDueDay).padStart(2, '0')}`
-
-    // Caso 1: Mês de cadastro, mas os 7 dias de teste grátis cobrem todo o restante deste mês
-    if (refMonth === summary.createdYearMonth && refMonth < summary.billingStartYearMonth) {
+    // Caso o cadastro ocorra nos últimos dias do mês e os 7 dias grátis cruzem para o mês seguinte
+    if (
+      params.targetYear === createdParts.year &&
+      m === createdParts.month &&
+      (firstBillingParts.year > createdParts.year || firstBillingParts.month > createdParts.month)
+    ) {
+      const lastDay = getDaysInMonth(params.targetYear, m)
       items.push({
         reference_month: refMonth,
-        due_date: standardDueDate,
+        due_date: formatISODate({ year: params.targetYear, month: m, day: lastDay }),
         amount: 0,
         status: 'waived',
-        notes: 'Período de 7 dias de teste grátis',
-        is_proportional: false,
-        billable_days: 0,
-        days_in_month: daysInMonth,
+        notes: 'Período de teste gratuito (7 dias)',
+        isProRata: false,
       })
       continue
     }
 
-    // Caso 2: Primeiro mês efetivo de cobrança (após os 7 dias de teste grátis) -> valor proporcional
-    if (refMonth === summary.billingStartYearMonth) {
-      const effectiveDueDate =
-        standardDueDate < summary.billingStartDateStr ? summary.billingStartDateStr : standardDueDate
-
-      items.push({
-        reference_month: refMonth,
-        due_date: effectiveDueDate,
-        amount: summary.proRataAmount,
-        status: 'open',
-        notes: `1ª mensalidade proporcional (${summary.billableDays}/${daysInMonth} dias após 7 dias grátis)`,
-        is_proportional: summary.billableDays < daysInMonth,
-        billable_days: summary.billableDays,
-        days_in_month: daysInMonth,
-      })
-      continue
-    }
-
-    // Caso 3: Meses subsequentes integrais
+    // Meses seguintes -> Mensalidade integral vencendo todo dia 10 (ou dia configurado)
     items.push({
       reference_month: refMonth,
-      due_date: standardDueDate,
-      amount: Number(Number(monthlyPrice || 0).toFixed(2)),
+      due_date: formatISODate({ year: params.targetYear, month: m, day: safeDueDay }),
+      amount: Number(params.monthlyPrice.toFixed(2)),
       status: 'open',
       notes: '',
-      is_proportional: false,
-      billable_days: daysInMonth,
-      days_in_month: daysInMonth,
+      isProRata: false,
     })
   }
 
-  return { items }
+  return {
+    trialEndParts,
+    firstBillingParts,
+    firstBillingAmount,
+    firstBillingDays: remainingDays,
+    firstBillingMonthDays: daysInFirstMonth,
+    items,
+  }
 }
