@@ -445,18 +445,18 @@ export default function UserFinanceiroPage() {
           <p className="text-xs text-blue-50">
             Usuário cadastrado em{' '}
             <span className="font-bold text-white">
-              {trialSummary.createdDateStr.split('-').reverse().join('/')}
+              {String(trialSummary.createdDateStr || "").split('-').reverse().join('/')}
             </span>
             . Período gratuito de 7 dias até{' '}
             <span className="font-bold text-white">
-              {trialSummary.billingStartDateStr.split('-').reverse().join('/')}
+              {String(trialSummary.billingStartDateStr || "").split('-').reverse().join('/')}
             </span>
             .
           </p>
         </div>
         <div className="bg-white/10 rounded-xl px-4 py-2.5 text-xs">
           <span className="text-blue-200 block text-[11px]">
-            1ª Mensalidade Pré-definida ({trialSummary.billingStartYearMonth.split('-').reverse().join('/')} • {trialSummary.billableDays}/{trialSummary.daysInBillingMonth} dias):
+            1ª Mensalidade Pré-definida ({String(trialSummary.billingStartYearMonth || "").split('-').reverse().join('/')} • {trialSummary.billableDays}/{trialSummary.daysInBillingMonth} dias):
           </span>
           <span className="font-extrabold text-emerald-300 text-sm">
             R$ {trialSummary.proRataAmount.toFixed(2)}
@@ -640,7 +640,7 @@ export default function UserFinanceiroPage() {
                               Vencimento:{' '}
                               <span className="font-semibold text-gray-700">
                                 {m.inv.due_date
-                                  ? m.inv.due_date.split('-').reverse().join('/')
+                                  ? String(m.inv.due_date || "").split('-').reverse().join('/')
                                   : `${String(subForm.due_day).padStart(2, '0')}/${String(m.num).padStart(2, '0')}/${selectedYear}`}
                               </span>
                             </div>
@@ -858,7 +858,7 @@ export default function UserFinanceiroPage() {
                 {editModalMonth.predefined && (
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     Pré-definido para este mês: <span className="font-bold">R$ {Number(editModalMonth.predefined.amount).toFixed(2)}</span>{' '}
-                    (venc. {editModalMonth.predefined.due_date.split('-').reverse().join('/')})
+                    (venc. {String(editModalMonth.predefined.due_date || "").split('-').reverse().join('/')})
                   </p>
                 )}
               </div>
@@ -1003,7 +1003,7 @@ export default function UserFinanceiroPage() {
             <h3 className="text-base font-extrabold text-gray-900">
               Confirmar Recebimento — {modalMonth.name}/{selectedYear}
             </h3>
-            <p className="text-xs text-gray-500 mb-4">Vencimento: {modalMonth.dueDate.split('-').reverse().join('/')}</p>
+            <p className="text-xs text-gray-500 mb-4">Vencimento: {String(modalMonth.dueDate || "").split('-').reverse().join('/')}</p>
 
             <form onSubmit={handleConfirmBaixa} className="space-y-3 text-xs">
               <div>
