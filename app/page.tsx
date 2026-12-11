@@ -315,6 +315,13 @@ export default function Home() {
   }
 
   useEffect(() => {
+    try {
+      sessionStorage.setItem("prosperis_billing_blocked", effectiveBlocked ? "1" : "0");
+      window.dispatchEvent(new CustomEvent("prosperis:billing-lock", { detail: { blocked: effectiveBlocked } }));
+    } catch {}
+  }, [effectiveBlocked]);
+
+  useEffect(() => {
     const activeObj = simulations.find((s: any) => s.id === selectedSimId) || simulations[0] || null;
     const payload = {
       simulationId: selectedSimId || "all",
@@ -812,6 +819,7 @@ export default function Home() {
   const nextInvoice = releasedInvoices.length > 0 ? releasedInvoices[0] : null
   const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
   const isPastGrace = Boolean(graceLimitStr && todayStr > graceLimitStr)
+  const effectiveBlocked = Boolean(isBlocked || isPastGrace)
 
   return (
     <main className="min-h-screen p-8">
@@ -828,7 +836,7 @@ export default function Home() {
             <p className="text-xs text-gray-500 mt-1">CNPJ: {store.cnpj} • {store.city}</p>
           </div>
           <div className="flex flex-wrap gap-3 items-center">
-            {!isBlocked && (
+            {!effectiveBlocked && (
               <>
                 <button onClick={handleExportReport} className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer">
                   Exportar Plano de Compras (Excel)
@@ -854,7 +862,7 @@ export default function Home() {
         </header>
 
         {/* TELA DE BLOQUEIO EFETIVO APÓS 5 DIAS DO VENCIMENTO */}
-        {isBlocked ? (
+        {effectiveBlocked ? (
           <div className="bg-white rounded-2xl border border-red-200 shadow-lg p-8 md:p-10 max-w-2xl mx-auto my-10 text-center space-y-5">
             <span className="inline-block text-[11px] font-extrabold uppercase tracking-wider bg-red-600 text-white px-3 py-1 rounded-full">
               Acesso Temporariamente Suspenso

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { generateAssistantReply } from '../../../../lib/assistantEngine'
 import { resolvePlanRules } from '../../../../lib/plansConfig'
+import { checkStoreBillingBlock } from '../../../../lib/billingGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -82,6 +83,14 @@ export async function POST(req: Request) {
 
     if (!message) {
       return NextResponse.json({ error: 'Mensagem vazia' }, { status: 400 })
+    }
+
+    const billingCheck = await checkStoreBillingBlock(ctx.storeId)
+    if (billingCheck.blocked) {
+      return NextResponse.json(
+        { error: billingCheck.reason },
+        { status: 403 }
+      )
     }
 
     // Verifica limite mensal de consultas IA do plano ativo

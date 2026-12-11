@@ -290,6 +290,7 @@ export default function ProsperisAssistantWidget() {
   const [initialLoaded, setInitialLoaded] = useState(false)
   const [token, setToken] = useState<string | null>(null)
   const [hasClientSession, setHasClientSession] = useState(false)
+  const [billingLocked, setBillingLocked] = useState(false)
   const [activeSimCtx, setActiveSimCtx] = useState<{ simulationId: string; simulationTitle: string; leadTime: number }>({
     simulationId: "all",
     simulationTitle: "Mais recente",
@@ -305,6 +306,11 @@ export default function ProsperisAssistantWidget() {
     const onCtx = (e: any) => {
       if (e?.detail) setActiveSimCtx(e.detail);
     };
+    try {
+      setBillingLocked(sessionStorage.getItem("prosperis_billing_blocked") === "1");
+    } catch {}
+    const onLock = (e: any) => setBillingLocked(Boolean(e?.detail?.blocked));
+    window.addEventListener("prosperis:billing-lock", onLock);
     window.addEventListener("prosperis:sim-context", onCtx);
     return () => window.removeEventListener("prosperis:sim-context", onCtx);
   }, []);
@@ -360,7 +366,7 @@ export default function ProsperisAssistantWidget() {
     return null
   }
 
-  if (pathname === '/' && !hasClientSession) {
+  if ((pathname === '/' && !hasClientSession) || billingLocked) {
     return null
   }
 

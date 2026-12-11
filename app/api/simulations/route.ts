@@ -1,3 +1,4 @@
+import { checkStoreBillingBlock } from '../../../lib/billingGuard'
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '../../../lib/supabaseAdmin'
 
@@ -21,6 +22,8 @@ async function resolveUserStore(req: Request) {
   }
 
   if (!store) {
+    const bCheck = await checkStoreBillingBlock(store.id);
+    if (bCheck.blocked) return NextResponse.json({ error: bCheck.reason }, { status: 403 });
     const { data: st } = await admin
       .from('stores')
       .select('*')
