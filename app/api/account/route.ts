@@ -53,7 +53,7 @@ export async function GET(req: Request) {
     const monthStartIso = new Date(Date.UTC(brNow.getUTCFullYear(), brNow.getUTCMonth(), 1, 3, 0, 0)).toISOString()
 
     const [
-      { data: subscription },
+      // subscription carregada abaixo com verificação de agendamento
       { data: plans },
       { data: invoices },
       { count: totalSimulationsCount },
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
       { count: loggedMonthSimsCount },
       { count: monthAiQueriesCount },
     ] = await Promise.all([
-      admin.from('subscriptions').select('*').eq('store_id', store.id).maybeSingle(),
+      Promise.resolve({ data: null }),
       admin.from('plans').select('*'),
       admin
         .from('payment_transactions')
@@ -91,6 +91,37 @@ export async function GET(req: Request) {
 
     // Garante que excluir uma simulação não reduz a cota mensal consumida
     const simulationsMonthUsed = Math.max(activeMonthSimsCount || 0, loggedMonthSimsCount || 0)
+
+        let { data: subscription } = await admin.from('subscriptions').select('*').eq('store_id', store.id).maybeSingle()
+
+    // Efetiva automaticamente downgrade agendado se já chegou a data prevista (virada do mês)
+    if (
+      subscription?.scheduled_plan_name &&
+      subscription?.scheduled_effective_at &&
+      new Date() >= new Date(subscription.scheduled_effective_at)
+    ) {
+      const { data: allPlans } = await admin.from('plans').select('*')
+      const targetDb = (allPlans || []).find(
+        (p: any) => String(p.name || '').toLowerCase() === String(subscription.scheduled_plan_name).toLowerCase()
+      )
+      const effRules = resolvePlanRules(subscription.scheduled_plan_name, targetDb)
+
+      const { data: updatedSub } = await admin
+        .from('subscriptions')
+        .update({
+          plan_id: targetDb?.id || subscription.plan_id,
+          plan_name: effRules.name,
+          amount: effRules.price,
+          scheduled_plan_name: null,
+          scheduled_effective_at: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', subscription.id)
+        .select('*')
+        .single()
+
+      if (updatedSub) subscription = updatedSub
+    }
 
     const matchedDbPlan =
       (plans || []).find((p: any) => p.id === subscription?.plan_id) ||

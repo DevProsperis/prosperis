@@ -43,6 +43,7 @@ export default function AccountPage() {
   const numberRef = useRef<HTMLInputElement>(null)
 
   const [planInfo, setPlanInfo] = useState<any>(null)
+  const [subInfo, setSubInfo] = useState<any>(null)
   const [usageInfo, setUsageInfo] = useState<any>(null)
 
   const liveQuota = useRealtimeQuota(token || null, storeId || null)
@@ -82,6 +83,7 @@ export default function AccountPage() {
       if (res.ok) {
         const json = await res.json()
         setPlanInfo(json.plan)
+        setSubInfo(json.subscription || null)
         setUsageInfo(json.usage)
         if (json.store?.id) setStoreId(json.store.id)
         setForm({
@@ -113,11 +115,13 @@ export default function AccountPage() {
     const currentName = (liveQuota.plan || planInfo)?.name || 'Basic'
     if (currentName.toLowerCase() === targetPlanName.toLowerCase()) return
 
-    if (
-      !confirm(
-        `Confirmar alteração para o plano ${targetPlanName} (R$ ${targetPrice.toFixed(2).replace('.', ',')}/mês)?\n\nOs novos limites serão liberados imediatamente.`
-      )
-    ) {
+    const currentPrice = Number((liveQuota.plan || planInfo)?.price || 49.9)
+    const isUp = targetPrice > currentPrice
+    const confirmMsg = isUp
+      ? `Confirmar UPGRADE imediato para o plano ${targetPlanName} (R$ ${targetPrice.toFixed(2).replace('.', ',')}/mês)?\n\n• Os novos limites são liberados agora.\n• Na próxima mensalidade (referente ao uso deste mês), será cobrado apenas o valor proporcional aos dias utilizados em cada plano.`
+      : `Confirmar REDUÇÃO para o plano ${targetPlanName} (R$ ${targetPrice.toFixed(2).replace('.', ',')}/mês)?\n\n• Você continua usando seu plano atual até o fim deste mês (com cobrança cheia referente ao uso atual).\n• O plano ${targetPlanName} entra em vigor automaticamente no dia 1º do mês seguinte.`
+
+    if (!confirm(confirmMsg)) {
       return
     }
 
@@ -136,6 +140,15 @@ export default function AccountPage() {
         alert(json.error || 'Não foi possível alterar o plano.')
       } else {
         if (json.plan) setPlanInfo(json.plan)
+        if (json.mode === "scheduled_downgrade") {
+          setSubInfo((prev: any) => ({
+            ...(prev || {}),
+            scheduled_plan_name: json.scheduledPlan,
+            scheduled_effective_at: new Date().toISOString(),
+          }))
+        } else {
+          setSubInfo((prev: any) => ({ ...(prev || {}), scheduled_plan_name: null, scheduled_effective_at: null }))
+        }
         await liveQuota.refresh()
         window.dispatchEvent(new Event('prosperis:quota-updated'))
         alert(json.message || `Plano alterado para ${targetPlanName}!`)
@@ -313,6 +326,37 @@ export default function AccountPage() {
               Escolha o plano ideal para o volume de compras da sua loja. O upgrade libera os novos limites na hora.
             </p>
           </div>
+
+          {subInfo?.scheduled_plan_name && (
+            <div className="mb-5 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="font-bold">
+                  Mudança de plano agendada para o próximo mês: <strong>{subInfo.scheduled_plan_name}</strong>
+                </p>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  Seu plano atual continua ativo até o último dia deste mês (com mensalidade cheia referente ao mês utilizado). A redução entra em vigor automaticamente no dia 1º do mês seguinte.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch("/api/account/upgrade", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ action: "cancel_scheduled" }),
+                  })
+                  const j = await res.json()
+                  if (res.ok) {
+                    setSubInfo((prev: any) => ({ ...(prev || {}), scheduled_plan_name: null, scheduled_effective_at: null }))
+                    alert(j.message)
+                  }
+                }}
+                className="bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold py-2 px-3.5 rounded-xl text-xs shrink-0 cursor-pointer"
+              >
+                Cancelar Agendamento
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {PLAN_CATALOG.map((item) => {
