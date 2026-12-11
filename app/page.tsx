@@ -43,6 +43,26 @@ export default function Home() {
   const [isBlocked, setIsBlocked] = useState(false)
   const [blockReason, setBlockReason] = useState('')
   const [planName, setPlanName] = useState('Basic')
+
+  useEffect(() => {
+    const activeObj = simulations.find((s: any) => s.id === selectedSimId) || simulations[0] || null;
+    const payload = {
+      simulationId: selectedSimId || "all",
+      simulationTitle: activeObj?.title || "Mais recente",
+      leadTime: leadTime || 5,
+    };
+    try {
+      sessionStorage.setItem("prosperis_active_sim_ctx", JSON.stringify(payload));
+      window.dispatchEvent(new CustomEvent("prosperis:sim-context", { detail: payload }));
+    } catch {}
+  }, [selectedSimId, simulations, leadTime]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("prosperis_billing_blocked", isBlocked ? "1" : "0");
+      window.dispatchEvent(new CustomEvent("prosperis:billing-lock", { detail: { blocked: isBlocked } }));
+    } catch {}
+  }, [isBlocked]);
   const [planStats, setPlanStats] = useState<any>(null)
   const liveQuota = useRealtimeQuota(accessToken || null, store?.id || null)
 
@@ -313,19 +333,6 @@ export default function Home() {
       setPrediction(summary)
     }
   }
-
-  useEffect(() => {
-    const activeObj = simulations.find((s: any) => s.id === selectedSimId) || simulations[0] || null;
-    const payload = {
-      simulationId: selectedSimId || "all",
-      simulationTitle: activeObj?.title || "Mais recente",
-      leadTime: leadTime || 5,
-    };
-    try {
-      sessionStorage.setItem("prosperis_active_sim_ctx", JSON.stringify(payload));
-      window.dispatchEvent(new CustomEvent("prosperis:sim-context", { detail: payload }));
-    } catch {}
-  }, [selectedSimId, simulations, leadTime]);
 
   const handleSimulationChange = async (simId: string) => {
     setSelectedSimId(simId)
@@ -813,13 +820,6 @@ export default function Home() {
   const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
   const isPastGrace = Boolean(graceLimitStr && todayStr > graceLimitStr)
   const effectiveBlocked = Boolean(isBlocked || isPastGrace)
-
-  useEffect(() => {
-    try {
-      sessionStorage.setItem("prosperis_billing_blocked", effectiveBlocked ? "1" : "0");
-      window.dispatchEvent(new CustomEvent("prosperis:billing-lock", { detail: { blocked: effectiveBlocked } }));
-    } catch {}
-  }, [effectiveBlocked]);
 
   return (
     <main className="min-h-screen p-8">
