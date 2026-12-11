@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { useRealtimeQuota } from '../../lib/useRealtimeQuota'
 import { formatCEP, formatCNPJ, formatCPF, formatPhone } from '../../lib/masks'
+import { useRealtimeQuota } from '../../lib/useRealtimeQuota'
 
 function getBarColor(pct: number, defaultClass: string) {
   if (pct >= 100) return 'bg-red-600'
@@ -11,16 +11,41 @@ function getBarColor(pct: number, defaultClass: string) {
   return defaultClass
 }
 
+const PLAN_CATALOG = [
+  {
+    name: 'Basic',
+    price: 49.9,
+    subtitle: 'Para lojas de bairro e compras semanais',
+    features: ['4 simulações por mês', 'Até 150 produtos por simulação', '30 consultas/mês no Assistente IA'],
+  },
+  {
+    name: 'Pro',
+    price: 59.9,
+    subtitle: 'Para agropecuárias e pet shops em crescimento',
+    badge: 'Mais Escolhido',
+    features: ['20 simulações por mês', 'Até 500 produtos por simulação', '90 consultas/mês no Assistente IA'],
+  },
+  {
+    name: 'Avançado',
+    price: 69.9,
+    subtitle: 'Para operações de alto giro sem limites',
+    features: ['Simulações ilimitadas no mês', 'Produtos ilimitados por simulação', 'Consultas ilimitadas no Assistente IA'],
+  },
+]
+
 export default function AccountPage() {
   const [token, setToken] = useState('')
+  const [storeId, setStoreId] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [upgradingPlan, setUpgradingPlan] = useState<string | null>(null)
   const [cepLoading, setCepLoading] = useState(false)
   const numberRef = useRef<HTMLInputElement>(null)
 
   const [planInfo, setPlanInfo] = useState<any>(null)
   const [usageInfo, setUsageInfo] = useState<any>(null)
-  const [storeId, setStoreId] = useState<string>('')
+
+  const liveQuota = useRealtimeQuota(token || null, storeId || null)
 
   const [form, setForm] = useState({
     full_name: '',
@@ -83,6 +108,43 @@ export default function AccountPage() {
     load()
   }, [])
 
+  const handleChangePlan = async (targetPlanName: string, targetPrice: number) => {
+    if (!token) return
+    const currentName = (liveQuota.plan || planInfo)?.name || 'Basic'
+    if (currentName.toLowerCase() === targetPlanName.toLowerCase()) return
+
+    if (
+      !confirm(
+        `Confirmar alteração para o plano ${targetPlanName} (R$ ${targetPrice.toFixed(2).replace('.', ',')}/mês)?\n\nOs novos limites serão liberados imediatamente.`
+      )
+    ) {
+      return
+    }
+
+    setUpgradingPlan(targetPlanName)
+    try {
+      const res = await fetch('/api/account/upgrade', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ planName: targetPlanName }),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        alert(json.error || 'Não foi possível alterar o plano.')
+      } else {
+        if (json.plan) setPlanInfo(json.plan)
+        await liveQuota.refresh()
+        window.dispatchEvent(new Event('prosperis:quota-updated'))
+        alert(json.message || `Plano alterado para ${targetPlanName}!`)
+      }
+    } finally {
+      setUpgradingPlan(null)
+    }
+  }
+
   const handleCepChange = async (raw: string) => {
     const formatted = formatCEP(raw)
     setForm((prev) => ({ ...prev, store: { ...prev.store, zip_code: formatted } }))
@@ -136,26 +198,26 @@ export default function AccountPage() {
     )
   }
 
-  const liveQuota = useRealtimeQuota(token || null, storeId || null)
   const activePlan = liveQuota.plan || planInfo
   const activeUsage = liveQuota.usage || usageInfo
+
   const simMonth = Number(activeUsage?.simulations_month || 0)
   const aiMonth = Number(activeUsage?.ai_queries_month || 0)
   const simPct = activePlan?.isUnlimitedSimulations
-    ? 0
+    ? 100
     : Math.min(100, Math.round((simMonth / (activePlan?.max_simulations || 4)) * 100))
   const aiPct = activePlan?.isUnlimitedAi
-    ? 0
+    ? 100
     : Math.min(100, Math.round((aiMonth / (activePlan?.max_ai_queries || 30)) * 100))
 
   return (
     <main className="min-h-screen bg-[#F8F9FA] p-6 md:p-8">
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="max-w-5xl mx-auto space-y-6">
         <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex justify-between items-center">
           <div>
-            <h1 className="text-xl font-extrabold text-emerald-900">Minha Conta e Consumo do Plano</h1>
+            <h1 className="text-xl font-extrabold text-emerald-900">Minha Conta, Plano e Consumo</h1>
             <p className="text-xs text-gray-500 mt-1">
-              Acompanhe o uso mensal dos recursos do seu plano e mantenha os dados da sua loja atualizados.
+              Acompanhe o uso mensal dos recursos em tempo real, altere seu plano ou atualize os dados da loja.
             </p>
           </div>
           <a
@@ -166,11 +228,15 @@ export default function AccountPage() {
           </a>
         </header>
 
+        {/* Mostradores em Tempo Real */}
         {activePlan && activeUsage && (
           <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-gray-100">
               <div>
-                <span className="text-gray-400 font-bold uppercase text-[10px]">Plano Contratado</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="text-gray-400 font-bold uppercase text-[10px]">Plano Contratado</span>
+                </div>
                 <div className="flex items-center gap-2.5 mt-0.5">
                   <p className="text-xl font-extrabold text-emerald-900">{activePlan.name}</p>
                   <span className="text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full">
@@ -197,15 +263,18 @@ export default function AccountPage() {
                 </div>
                 <div className="w-full bg-gray-200 h-2.5 rounded-full overflow-hidden">
                   <div
-                    className={`${activePlan.isUnlimitedSimulations ? 'bg-emerald-600' : getBarColor(simPct, 'bg-emerald-600')} h-full rounded-full transition-all`}
-                    style={{ width: activePlan.isUnlimitedSimulations ? '100%' : `${simPct}%` }}
+                    className={`${activePlan.isUnlimitedSimulations ? 'bg-emerald-600' : getBarColor(simPct, 'bg-emerald-600')} h-full rounded-full transition-all duration-300`}
+                    style={{ width: `${simPct}%` }}
                   />
                 </div>
-                <p className="text-[11px] text-gray-500 mt-2">
-                  {activePlan.isUnlimitedSimulations
-                    ? 'Seu plano permite gerar quantas simulações precisar.'
-                    : `Restam ${Math.max(0, Number(activePlan.max_simulations) - simMonth)} simulações neste mês.`}
-                </p>
+                <div className="flex justify-between items-center text-[11px] mt-2">
+                  <span className="text-gray-500">Utilizado: <strong className="text-gray-800">{simMonth}</strong></span>
+                  <span className="font-bold text-emerald-700">
+                    {activePlan.isUnlimitedSimulations
+                      ? 'Disponível: Ilimitado'
+                      : `Disponível: ${Math.max(0, Number(activePlan.max_simulations) - simMonth)}`}
+                  </span>
+                </div>
               </div>
 
               <div className="bg-gray-50/80 rounded-xl p-4 border border-gray-200/70">
@@ -219,20 +288,108 @@ export default function AccountPage() {
                 </div>
                 <div className="w-full bg-gray-200 h-2.5 rounded-full overflow-hidden">
                   <div
-                    className={`${activePlan.isUnlimitedAi ? 'bg-blue-800' : getBarColor(aiPct, 'bg-blue-800')} h-full rounded-full transition-all`}
-                    style={{ width: activePlan.isUnlimitedAi ? '100%' : `${aiPct}%` }}
+                    className={`${activePlan.isUnlimitedAi ? 'bg-blue-800' : getBarColor(aiPct, 'bg-blue-800')} h-full rounded-full transition-all duration-300`}
+                    style={{ width: `${aiPct}%` }}
                   />
                 </div>
-                <p className="text-[11px] text-gray-500 mt-2">
-                  {activePlan.isUnlimitedAi
-                    ? 'Consultas ilimitadas no copiloto de compras.'
-                    : `Restam ${Math.max(0, Number(activePlan.max_ai_queries) - aiMonth)} perguntas neste mês.`}
-                </p>
+                <div className="flex justify-between items-center text-[11px] mt-2">
+                  <span className="text-gray-500">Utilizado: <strong className="text-gray-800">{aiMonth}</strong></span>
+                  <span className="font-bold text-blue-900">
+                    {activePlan.isUnlimitedAi
+                      ? 'Disponível: Ilimitado'
+                      : `Disponível: ${Math.max(0, Number(activePlan.max_ai_queries) - aiMonth)}`}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
         )}
 
+        {/* Seletor Self-Service de Planos */}
+        <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100">
+          <div className="mb-5">
+            <h2 className="text-base font-extrabold text-gray-900">Alterar ou Aumentar Plano</h2>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Escolha o plano ideal para o volume de compras da sua loja. O upgrade libera os novos limites na hora.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {PLAN_CATALOG.map((item) => {
+              const isCurrent = (activePlan?.name || 'Basic').toLowerCase() === item.name.toLowerCase()
+              const isUpgrade = item.price > Number(activePlan?.price || 49.9)
+              return (
+                <div
+                  key={item.name}
+                  className={`rounded-2xl p-5 border flex flex-col justify-between relative ${
+                    isCurrent
+                      ? 'border-2 border-emerald-600 bg-emerald-50/20'
+                      : 'border-gray-200 bg-white'
+                  }`}
+                >
+                  {item.badge && !isCurrent && (
+                    <span className="absolute -top-2.5 right-4 bg-blue-950 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                      {item.badge}
+                    </span>
+                  )}
+                  {isCurrent && (
+                    <span className="absolute -top-2.5 right-4 bg-emerald-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                      Plano Atual
+                    </span>
+                  )}
+
+                  <div>
+                    <h3 className="text-base font-extrabold text-gray-900">{item.name}</h3>
+                    <p className="text-[11px] text-gray-500 mt-0.5">{item.subtitle}</p>
+                    <div className="mt-3 flex items-baseline gap-1">
+                      <span className="text-2xl font-extrabold text-emerald-900">
+                        R$ {item.price.toFixed(2).replace('.', ',')}
+                      </span>
+                      <span className="text-xs text-gray-400">/mês</span>
+                    </div>
+
+                    <ul className="mt-4 space-y-1.5 text-xs text-gray-700 font-medium">
+                      {item.features.map((f) => (
+                        <li key={f}>✓ {f}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-5 pt-3 border-t border-gray-100">
+                    {isCurrent ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full py-2.5 px-4 rounded-xl bg-emerald-100 text-emerald-900 font-bold text-xs cursor-default"
+                      >
+                        Ativo no Momento
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={Boolean(upgradingPlan)}
+                        onClick={() => handleChangePlan(item.name, item.price)}
+                        className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs cursor-pointer transition-all ${
+                          isUpgrade
+                            ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm'
+                            : 'bg-gray-100 hover:bg-gray-200 text-gray-800'
+                        }`}
+                      >
+                        {upgradingPlan === item.name
+                          ? 'A atualizar...'
+                          : isUpgrade
+                          ? `Fazer Upgrade para ${item.name}`
+                          : `Mudar para ${item.name}`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Formulário de Dados Cadastrais */}
         <form onSubmit={handleSave} className="bg-white rounded-2xl shadow-sm p-6 md:p-8 border border-gray-100 space-y-6 text-xs">
           <div>
             <h2 className="text-sm font-extrabold text-gray-900 mb-4">Dados do Responsável</h2>
