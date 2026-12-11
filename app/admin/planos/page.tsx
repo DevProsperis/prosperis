@@ -24,9 +24,9 @@ export default function AdminPlanosPagamentosPage() {
   const [planForm, setPlanForm] = useState({
     name: '',
     price_monthly: '',
-    max_products: '500',
-    max_simulations: '24',
-    ai_whatsapp_enabled: true,
+    max_products: '150',
+    max_simulations: '4',
+    max_ai_queries: '30',
     description: '',
   })
 
@@ -122,7 +122,7 @@ export default function AdminPlanosPagamentosPage() {
 
     if (res.ok) {
       setEditingId(null)
-      setPlanForm({ name: '', price_monthly: '', max_products: '500', max_simulations: '24', ai_whatsapp_enabled: true, description: '' })
+      setPlanForm({ name: '', price_monthly: '', max_products: '150', max_simulations: '4', max_ai_queries: '30', description: '' })
       await loadData()
     }
     setSaving(false)
@@ -135,13 +135,13 @@ export default function AdminPlanosPagamentosPage() {
       price_monthly: String(p.price_monthly),
       max_products: String(p.max_products),
       max_simulations: String(p.max_simulations),
-      ai_whatsapp_enabled: Boolean(p.ai_whatsapp_enabled),
+      max_ai_queries: String(p.max_ai_queries || 30),
       description: p.description || '',
     })
   }
 
   const handleDeletePlan = async (id: string) => {
-    if (!confirm('Deseja remover este plano do catálogo?')) return
+    if (!confirm('Deseja desativar este plano do catálogo?')) return
     await fetch('/api/admin/plans', {
       method: 'POST',
       headers: {
@@ -160,7 +160,7 @@ export default function AdminPlanosPagamentosPage() {
       <div>
         <h1 className="text-2xl font-extrabold text-gray-900">Planos & Pagamentos</h1>
         <p className="text-xs text-gray-500 mt-1">
-          Sincronize sua conta Mercado Pago para gerar QR Codes Pix oficiais com baixa automática.
+          Gerencie os planos comerciais (Basic, Pro, Avançado), limites mensais e integração Pix Mercado Pago.
         </p>
       </div>
 
@@ -180,8 +180,7 @@ export default function AdminPlanosPagamentosPage() {
             </div>
             <p className="text-xs text-gray-500 mt-1">
               Cole o seu <span className="font-semibold text-gray-700">Access Token de Produção</span> (começa com{' '}
-              <code className="bg-gray-100 px-1.5 py-0.5 rounded">APP_USR-...</code>) obtido em{' '}
-              <span className="font-semibold">mercadopago.com.br/developers</span>.
+              <code className="bg-gray-100 px-1.5 py-0.5 rounded">APP_USR-...</code>).
             </p>
           </div>
         </div>
@@ -210,7 +209,7 @@ export default function AdminPlanosPagamentosPage() {
       {/* Configuração de Reserva (Pix Estático) */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
         <div className="mb-4">
-          <h2 className="text-sm font-extrabold text-gray-800">Chave Pix de Contingência (Caso o Mercado Pago esteja sem token)</h2>
+          <h2 className="text-sm font-extrabold text-gray-800">Chave Pix de Contingência</h2>
         </div>
 
         <form onSubmit={handleSavePix} className="grid grid-cols-1 md:grid-cols-6 gap-3 text-xs items-end">
@@ -301,7 +300,7 @@ export default function AdminPlanosPagamentosPage() {
                 type="text"
                 value={planForm.name}
                 onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
-                placeholder="Ex: Enterprise Agro"
+                placeholder="Ex: Pro"
                 className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
               />
             </div>
@@ -315,41 +314,46 @@ export default function AdminPlanosPagamentosPage() {
                   step="0.01"
                   value={planForm.price_monthly}
                   onChange={(e) => setPlanForm({ ...planForm, price_monthly: e.target.value })}
-                  placeholder="197.00"
+                  placeholder="59.90"
                   className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
                 />
               </div>
               <div>
-                <label className="font-bold text-gray-700 block mb-1">Limite de SKUs</label>
+                <label className="font-bold text-gray-700 block mb-1">Produtos / Simulação</label>
                 <input
                   required
                   type="number"
                   value={planForm.max_products}
                   onChange={(e) => setPlanForm({ ...planForm, max_products: e.target.value })}
+                  placeholder="500 (ou 999999)"
                   className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 items-center">
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="font-bold text-gray-700 block mb-1">Simulações / Ano</label>
+                <label className="font-bold text-gray-700 block mb-1">Simulações / Mês</label>
                 <input
                   required
                   type="number"
                   value={planForm.max_simulations}
                   onChange={(e) => setPlanForm({ ...planForm, max_simulations: e.target.value })}
+                  placeholder="20 (ou 999999)"
                   className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
                 />
               </div>
-              <label className="flex items-center gap-2 pt-4 font-semibold text-gray-700 cursor-pointer">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Consultas IA / Mês</label>
                 <input
-                  type="checkbox"
-                  checked={planForm.ai_whatsapp_enabled}
-                  onChange={(e) => setPlanForm({ ...planForm, ai_whatsapp_enabled: e.target.checked })}
+                  required
+                  type="number"
+                  value={planForm.max_ai_queries}
+                  onChange={(e) => setPlanForm({ ...planForm, max_ai_queries: e.target.value })}
+                  placeholder="90 (ou 999999)"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
                 />
-                IA no WhatsApp
-              </label>
+              </div>
             </div>
 
             <div>
@@ -375,7 +379,7 @@ export default function AdminPlanosPagamentosPage() {
                   type="button"
                   onClick={() => {
                     setEditingId(null)
-                    setPlanForm({ name: '', price_monthly: '', max_products: '500', max_simulations: '24', ai_whatsapp_enabled: true, description: '' })
+                    setPlanForm({ name: '', price_monthly: '', max_products: '150', max_simulations: '4', max_ai_queries: '30', description: '' })
                   }}
                   className="bg-gray-100 text-gray-700 font-semibold py-2.5 px-4 rounded-xl cursor-pointer"
                 >
@@ -386,40 +390,45 @@ export default function AdminPlanosPagamentosPage() {
           </form>
         </div>
 
-        <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
-          {plans.map((p) => (
-            <div key={p.id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 flex flex-col justify-between">
-              <div>
-                <div className="flex justify-between items-start">
-                  <h3 className="text-lg font-extrabold text-emerald-950">{p.name}</h3>
-                  <span className="text-lg font-extrabold text-emerald-700">
-                    R$ {Number(p.price_monthly).toFixed(2)}<span className="text-xs font-normal text-gray-400">/mês</span>
-                  </span>
+        <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+          {plans.map((p) => {
+            const isUnlimProd = Number(p.max_products) >= 999999
+            const isUnlimSim = Number(p.max_simulations) >= 999999
+            const isUnlimAi = Number(p.max_ai_queries) >= 999999
+            return (
+              <div key={p.id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex flex-col justify-between">
+                <div>
+                  <div className="flex justify-between items-start gap-2">
+                    <h3 className="text-base font-extrabold text-emerald-950">{p.name}</h3>
+                    <span className="text-base font-extrabold text-emerald-700 shrink-0">
+                      R$ {Number(p.price_monthly).toFixed(2)}<span className="text-[10px] font-normal text-gray-400">/mês</span>
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-2">{p.description || 'Sem descrição.'}</p>
+                  <ul className="mt-4 space-y-1.5 text-xs text-gray-700 font-medium">
+                    <li>• {isUnlimSim ? 'Simulações ilimitadas' : `${p.max_simulations} simulações/mês`}</li>
+                    <li>• {isUnlimProd ? 'Produtos ilimitados/simulação' : `Até ${p.max_products} produtos/simulação`}</li>
+                    <li>• {isUnlimAi ? 'Consultas IA ilimitadas' : `${p.max_ai_queries || 30} consultas IA/mês`}</li>
+                  </ul>
                 </div>
-                <p className="text-xs text-gray-500 mt-2">{p.description || 'Sem descrição.'}</p>
-                <ul className="mt-4 space-y-1 text-xs text-gray-700 font-medium">
-                  <li>Até {p.max_products} produtos monitorados</li>
-                  <li>Até {p.max_simulations} simulações quinzenais</li>
-                  <li>Agente WhatsApp IA: {p.ai_whatsapp_enabled ? 'Incluso' : 'Não incluso'}</li>
-                </ul>
-              </div>
 
-              <div className="flex gap-2 mt-6 pt-4 border-t border-gray-100">
-                <button
-                  onClick={() => handleEditClick(p)}
-                  className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-900 font-semibold text-xs cursor-pointer"
-                >
-                  Editar
-                </button>
-                <button
-                  onClick={() => handleDeletePlan(p.id)}
-                  className="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold text-xs cursor-pointer"
-                >
-                  Excluir
-                </button>
+                <div className="flex gap-2 mt-5 pt-3 border-t border-gray-100">
+                  <button
+                    onClick={() => handleEditClick(p)}
+                    className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-900 font-semibold text-xs cursor-pointer"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    onClick={() => handleDeletePlan(p.id)}
+                    className="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 font-semibold text-xs cursor-pointer"
+                  >
+                    Desativar
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </div>
 
@@ -444,7 +453,7 @@ export default function AdminPlanosPagamentosPage() {
                   <td className="p-3 font-bold text-gray-900">{sub.store?.name || 'Loja'}</td>
                   <td className="p-3 font-semibold text-blue-900">{sub.plan_name}</td>
                   <td className="p-3 font-bold">R$ {Number(sub.amount).toFixed(2)}</td>
-                  <td className="p-3">{new Date(sub.current_period_end).toLocaleDateString()}</td>
+                  <td className="p-3">{new Date(sub.current_period_end).toLocaleDateString('pt-BR')}</td>
                   <td className="p-3">
                     <span
                       className={`px-2.5 py-0.5 rounded-full font-semibold ${
@@ -490,7 +499,7 @@ export default function AdminPlanosPagamentosPage() {
             <tbody>
               {payments.map((tx) => (
                 <tr key={tx.id} className="border-b border-gray-100">
-                  <td className="p-3">{new Date(tx.paid_at || tx.created_at).toLocaleDateString()}</td>
+                  <td className="p-3">{new Date(tx.paid_at || tx.created_at).toLocaleDateString('pt-BR')}</td>
                   <td className="p-3 font-bold text-gray-900">{tx.store?.name || '-'}</td>
                   <td className="p-3">{tx.plan_name}</td>
                   <td className="p-3">{tx.payment_method}</td>

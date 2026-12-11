@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminRequest } from '../../../../../lib/supabaseAdmin'
 import { buildYearScheduleForUser } from '../../../../../lib/billing'
+import { resolvePlanRules } from '../../../../../lib/plansConfig'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,16 +40,27 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
     let subscription = null
     let payments: any[] = []
-    let usage = { products: 0, sales: 0, simulations: 0 }
+    let usage = {
+      products: 0,
+      sales: 0,
+      simulations: 0,
+      simulations_month: 0,
+      ai_queries_month: 0,
+      ai_queries_total: 0,
+    }
     let logs: any[] = []
+
+    const now = new Date()
+    const monthStartIso = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
 
     if (store) {
       const [
         { data: sub },
         { data: txs },
-        { count: pCount },
-        { count: sCount },
-        { count: simCount },
+        { count: simTotalCount },
+        { count: simMonthCount },
+        { count: aiMonthCount },
+        { count: aiTotalCount },
         { data: uLogs },
       ] = await Promise.all([
         admin.from('subscriptions').select('*').eq('store_id', store.id).maybeSingle(),
@@ -57,17 +69,44 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
           .select('*')
           .eq('store_id', store.id)
           .order('reference_month', { ascending: true }),
-        admin.from('products').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
-        admin.from('sales_history').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
         admin.from('inventory_simulations').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
+        admin
+          .from('inventory_simulations')
+          .select('*', { count: 'exact', head: true })
+          .eq('store_id', store.id)
+          .gte('created_at', monthStartIso),
+        admin
+          .from('assistant_messages')
+          .select('*', { count: 'exact', head: true })
+          .eq('store_id', store.id)
+          .eq('role', 'user')
+          .gte('created_at', monthStartIso),
+        admin
+          .from('assistant_messages')
+          .select('*', { count: 'exact', head: true })
+          .eq('store_id', store.id)
+          .eq('role', 'user'),
         admin.from('usage_logs').select('*').eq('store_id', store.id).order('created_at', { ascending: false }).limit(20),
       ])
 
       subscription = sub
       payments = txs || []
-      usage = { products: pCount || 0, sales: sCount || 0, simulations: simCount || 0 }
+      usage = {
+        products: 0,
+        sales: 0,
+        simulations: simTotalCount || 0,
+        simulations_month: simMonthCount || 0,
+        ai_queries_month: aiMonthCount || 0,
+        ai_queries_total: aiTotalCount || 0,
+      }
       logs = uLogs || []
     }
+
+    const matchedDbPlan =
+      (plans || []).find((p: any) => p.id === subscription?.plan_id) ||
+      (plans || []).find((p: any) => String(p.name || '').toLowerCase() === String(subscription?.plan_name || '').toLowerCase())
+
+    const planRules = resolvePlanRules(subscription?.plan_name || matchedDbPlan?.name || 'Basic', matchedDbPlan)
 
     return NextResponse.json({
       user: {
@@ -84,6 +123,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       },
       store,
       subscription,
+      planRules,
       payments,
       plans: plans || [],
       usage,
@@ -225,7 +265,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true })
     }
 
-    // Gerar Carnê a partir do mês de criação do usuário (7 dias grátis + 1ª proporcional)
     if (body.action === 'generate_carne') {
       const { store_id, year, plan_name, amount, due_day, payment_method, single_month } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
@@ -261,7 +300,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           subscription_id: sub?.id || null,
           reference_month: item.reference_month,
           due_date: item.due_date,
-          plan_name: plan_name || 'Starter',
+          plan_name: plan_name || 'Basic',
           amount: item.amount,
           status: item.status,
           payment_method: payment_method || 'Pix',
@@ -277,7 +316,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true, created: toInsert.length })
     }
 
-    // Restaurar um mês específico ou o ano inteiro para os valores pré-definidos
     if (body.action === 'reset_to_default') {
       const { store_id, year, single_month, plan_name, amount, due_day, payment_method } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
@@ -312,7 +350,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           subscription_id: sub?.id || null,
           reference_month: item.reference_month,
           due_date: item.due_date,
-          plan_name: plan_name || 'Starter',
+          plan_name: plan_name || 'Basic',
           amount: item.amount,
           status: item.status,
           payment_method: payment_method || 'Pix',
@@ -337,7 +375,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ success: true, count: schedule.items.length })
     }
 
-    // Alterar / Criar / Dar Baixa / Estornar / Isentar Mensalidade Específica
     if (body.action === 'set_month_status') {
       const { store_id, invoice_id, reference_month, due_date, plan_name, amount, status, payment_method, paid_at, notes } = body
       if (!store_id) return NextResponse.json({ error: 'Usuário sem loja vinculada.' }, { status: 400 })
@@ -349,7 +386,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         subscription_id: sub?.id || null,
         reference_month,
         due_date: due_date || `${reference_month}-10`,
-        plan_name: plan_name || 'Starter',
+        plan_name: plan_name || 'Basic',
         amount: Number(amount || 0),
         status,
         payment_method: payment_method || 'Pix',
@@ -357,7 +394,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         notes: notes !== undefined ? notes : '',
       }
 
-      // Se não está pago, limpa QR Code antigo do Mercado Pago para que seja regerado com o novo valor/vencimento
       if (status !== 'paid') {
         payload.mp_payment_id = null
         payload.mp_qr_code = null
@@ -389,7 +425,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           [
             {
               store_id,
-              plan_name: plan_name || 'Starter',
+              plan_name: plan_name || 'Basic',
               amount: Number(amount || 0),
               status: 'active',
               payment_method: payment_method || 'Pix',

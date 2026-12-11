@@ -16,7 +16,7 @@ export async function GET(req: Request) {
       { data: payments },
       { data: pixSettings },
     ] = await Promise.all([
-      admin.from('plans').select('*').order('price_monthly', { ascending: true }),
+      admin.from('plans').select('*').eq('is_active', true).order('price_monthly', { ascending: true }),
       admin.from('subscriptions').select('*').order('updated_at', { ascending: false }),
       admin.from('stores').select('id, name, cnpj, city, user_id'),
       admin.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(30),
@@ -91,9 +91,10 @@ export async function POST(req: Request) {
       const { error } = await admin.from('plans').insert([{
         name: body.name,
         price_monthly: Number(body.price_monthly || 0),
-        max_products: Number(body.max_products || 500),
-        max_simulations: Number(body.max_simulations || 24),
-        ai_whatsapp_enabled: Boolean(body.ai_whatsapp_enabled),
+        max_products: Number(body.max_products || 150),
+        max_simulations: Number(body.max_simulations || 4),
+        max_ai_queries: Number(body.max_ai_queries || 30),
+        ai_whatsapp_enabled: false,
         description: body.description || '',
         is_active: true,
       }])
@@ -105,9 +106,10 @@ export async function POST(req: Request) {
       const { error } = await admin.from('plans').update({
         name: body.name,
         price_monthly: Number(body.price_monthly || 0),
-        max_products: Number(body.max_products || 500),
-        max_simulations: Number(body.max_simulations || 24),
-        ai_whatsapp_enabled: Boolean(body.ai_whatsapp_enabled),
+        max_products: Number(body.max_products || 150),
+        max_simulations: Number(body.max_simulations || 4),
+        max_ai_queries: Number(body.max_ai_queries || 30),
+        ai_whatsapp_enabled: false,
         description: body.description || '',
         is_active: body.is_active !== undefined ? Boolean(body.is_active) : true,
       }).eq('id', body.id)
@@ -116,7 +118,7 @@ export async function POST(req: Request) {
     }
 
     if (body.action === 'delete_plan') {
-      const { error } = await admin.from('plans').delete().eq('id', body.id)
+      const { error } = await admin.from('plans').update({ is_active: false }).eq('id', body.id)
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
       return NextResponse.json({ success: true })
     }

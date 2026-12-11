@@ -41,7 +41,8 @@ export default function Home() {
   // Estado de Bloqueio Financeiro / Administrativo
   const [isBlocked, setIsBlocked] = useState(false)
   const [blockReason, setBlockReason] = useState('')
-  const [planName, setPlanName] = useState('Starter')
+  const [planName, setPlanName] = useState('Basic')
+  const [planStats, setPlanStats] = useState<any>(null)
 
   // Mensalidades e Pix Mercado Pago
   const [openInvoices, setOpenInvoices] = useState<any[]>([])
@@ -99,6 +100,7 @@ export default function Home() {
         setIsBlocked(Boolean(accJson.access?.isBlocked))
         setBlockReason(accJson.access?.reason || '')
         if (accJson.plan?.name) setPlanName(accJson.plan.name)
+          if (accJson.plan && accJson.usage) setPlanStats({ plan: accJson.plan, usage: accJson.usage })
         if (accJson.store) setStore(accJson.store)
       }
     } catch {
@@ -539,6 +541,86 @@ export default function Home() {
           </div>
         </section>
 
+        {/* Tabela de Planos Oficiais Prosperis */}
+        <section className="max-w-7xl mx-auto px-6 pb-16">
+          <div className="text-center max-w-2xl mx-auto mb-10">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full">
+              Planos Simples e Transparentes
+            </span>
+            <h2 className="text-2xl md:text-3xl font-extrabold text-gray-950 mt-3">
+              Escolha o plano ideal para o ritmo de compras da sua loja
+            </h2>
+            <p className="text-xs md:text-sm text-gray-600 mt-2">
+              Comece com 7 dias grátis. Sem fidelidade e sem precisar trocar seu sistema atual.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="bg-white rounded-2xl border border-gray-200 p-7 shadow-sm flex flex-col justify-between">
+              <div>
+                <h3 className="text-lg font-extrabold text-gray-900">Basic</h3>
+                <p className="text-xs text-gray-500 mt-1">Para lojas de bairro e compras semanais</p>
+                <div className="mt-4 flex items-baseline gap-1">
+                  <span className="text-3xl font-extrabold text-emerald-900">R$ 49,90</span>
+                  <span className="text-xs text-gray-500">/mês</span>
+                </div>
+                <ul className="mt-6 space-y-2.5 text-xs text-gray-700 font-medium">
+                  <li>✓ <strong>4 simulações</strong> por mês</li>
+                  <li>✓ Até <strong>150 produtos</strong> por simulação</li>
+                  <li>✓ <strong>30 consultas/mês</strong> no Assistente IA</li>
+                  <li>✓ Alertas de ruptura, lote e validade (FEFO)</li>
+                </ul>
+              </div>
+              <div className="mt-6 pt-4 border-t border-gray-100 text-[11px] text-gray-500">
+                7 dias grátis para testar
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border-2 border-emerald-600 p-7 shadow-md flex flex-col justify-between relative">
+              <span className="absolute -top-3 right-6 bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full">
+                Mais Escolhido
+              </span>
+              <div>
+                <h3 className="text-lg font-extrabold text-emerald-950">Pro</h3>
+                <p className="text-xs text-gray-500 mt-1">Para agropecuárias e pet shops em crescimento</p>
+                <div className="mt-4 flex items-baseline gap-1">
+                  <span className="text-3xl font-extrabold text-emerald-700">R$ 59,90</span>
+                  <span className="text-xs text-gray-500">/mês</span>
+                </div>
+                <ul className="mt-6 space-y-2.5 text-xs text-gray-700 font-medium">
+                  <li>✓ <strong>20 simulações</strong> por mês</li>
+                  <li>✓ Até <strong>500 produtos</strong> por simulação</li>
+                  <li>✓ <strong>90 consultas/mês</strong> no Assistente IA</li>
+                  <li>✓ Histórico completo e exportação de compras</li>
+                </ul>
+              </div>
+              <div className="mt-6 pt-4 border-t border-gray-100 text-[11px] text-emerald-800 font-semibold">
+                7 dias grátis para testar
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-gray-200 p-7 shadow-sm flex flex-col justify-between">
+              <div>
+                <h3 className="text-lg font-extrabold text-blue-950">Avançado</h3>
+                <p className="text-xs text-gray-500 mt-1">Para operações de alto giro sem limites</p>
+                <div className="mt-4 flex items-baseline gap-1">
+                  <span className="text-3xl font-extrabold text-blue-950">R$ 69,90</span>
+                  <span className="text-xs text-gray-500">/mês</span>
+                </div>
+                <ul className="mt-6 space-y-2.5 text-xs text-gray-700 font-medium">
+                  <li>✓ <strong>Simulações ilimitadas</strong></li>
+                  <li>✓ <strong>Produtos ilimitados</strong> por simulação</li>
+                  <li>✓ <strong>Consultas ilimitadas</strong> no Assistente IA</li>
+                  <li>✓ Prioridade total e análises ilimitadas</li>
+                </ul>
+              </div>
+              <div className="mt-6 pt-4 border-t border-gray-100 text-[11px] text-gray-500">
+                7 dias grátis para testar
+              </div>
+            </div>
+          </div>
+        </section>
+
         <footer className="bg-white border-t border-gray-200 py-5 px-6 text-center text-xs text-gray-500">
           Prosperis — Gestão Preditiva de Estoque e Inteligência Comercial
         </footer>
@@ -837,6 +919,70 @@ export default function Home() {
                   >
                     Pagar via Pix
                   </button>
+                </div>
+              </div>
+            )}
+
+            {/* Mostrador de Consumo Mensal do Plano */}
+            {planStats && (
+              <div className="bg-white rounded-2xl shadow-sm p-5 border border-gray-100 mb-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <div className="md:col-span-3 flex items-center justify-between md:block">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Plano Atual</span>
+                    <div className="text-sm font-extrabold text-emerald-950 flex items-center gap-2">
+                      <span>{planStats.plan.name}</span>
+                      <a href="/account" className="text-[10px] font-bold text-emerald-700 hover:underline">
+                        Detalhes
+                      </a>
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-gray-500 block mt-0.5">
+                    {planStats.plan.isUnlimitedProducts
+                      ? "Produtos ilimitados/simulação"
+                      : `Até ${planStats.plan.max_products} prod./simulação`}
+                  </span>
+                </div>
+
+                <div className="md:col-span-4">
+                  <div className="flex justify-between text-[11px] font-semibold mb-1">
+                    <span className="text-gray-600">Simulações no Mês</span>
+                    <span className="font-bold text-gray-900">
+                      {planStats.plan.isUnlimitedSimulations
+                        ? `${planStats.usage.simulations_month || 0} (Ilimitado)`
+                        : `${planStats.usage.simulations_month || 0} / ${planStats.plan.max_simulations}`}
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="bg-emerald-600 h-full rounded-full transition-all"
+                      style={{
+                        width: planStats.plan.isUnlimitedSimulations
+                          ? "100%"
+                          : `${Math.min(100, Math.round(((planStats.usage.simulations_month || 0) / (planStats.plan.max_simulations || 4)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="md:col-span-5">
+                  <div className="flex justify-between text-[11px] font-semibold mb-1">
+                    <span className="text-gray-600">Consultas Assistente IA (Mês)</span>
+                    <span className="font-bold text-gray-900">
+                      {planStats.plan.isUnlimitedAi
+                        ? `${planStats.usage.ai_queries_month || 0} (Ilimitado)`
+                        : `${planStats.usage.ai_queries_month || 0} / ${planStats.plan.max_ai_queries}`}
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="bg-blue-800 h-full rounded-full transition-all"
+                      style={{
+                        width: planStats.plan.isUnlimitedAi
+                          ? "100%"
+                          : `${Math.min(100, Math.round(((planStats.usage.ai_queries_month || 0) / (planStats.plan.max_ai_queries || 30)) * 100))}%`,
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             )}
