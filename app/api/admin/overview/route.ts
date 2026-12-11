@@ -38,21 +38,38 @@ export async function GET(req: Request) {
     const allPlans = plans || []
     const allProfiles = profiles || []
 
-    // Calcula MRR real considerando assinatura ativa ou valor do plano vinculado
+    const defaultPlan =
+      allPlans.find((p: any) => p.is_active) ||
+      allPlans[0] || { name: 'Starter', price_monthly: 97 }
+
     let activeSubscriptions = 0
     let mrr = 0
     let pastDueCount = 0
 
-    for (const s of allSubs) {
-      if (s.status === 'active') {
+    // Calcula MRR para cada estabelecimento ativo
+    for (const st of allStores) {
+      const sub = allSubs.find((sb: any) => sb.store_id === st.id)
+      const status = sub?.status || 'active'
+
+      if (status === 'active') {
         activeSubscriptions++
-        const matchedPlan = allPlans.find((p: any) => p.id === s.plan_id || p.name === s.plan_name)
-        const val = Number(s.amount || 0) > 0 ? Number(s.amount) : Number(matchedPlan?.price_monthly || 0)
-        mrr += val
-      } else if (s.status === 'past_due' || s.status === 'trialing') {
+        const matchedPlan = allPlans.find((p: any) => p.id === sub?.plan_id || p.name === sub?.plan_name)
+        const amount =
+          Number(sub?.amount || 0) > 0
+            ? Number(sub.amount)
+            : Number(matchedPlan?.price_monthly || defaultPlan.price_monthly || 97)
+        mrr += amount
+      } else if (status === 'past_due' || status === 'trialing') {
         pastDueCount++
       }
     }
+
+    // Conta pendências de parcelas em aberto vencidas
+    const todayStr = new Date().toISOString().split('T')[0]
+    const overdueInvoicesCount = allPayments.filter(
+      (tx: any) => tx.status === 'open' && tx.due_date && tx.due_date < todayStr
+    ).length
+    pastDueCount = Math.max(pastDueCount, overdueInvoicesCount)
 
     const enrichedUsers = users.map((u: any) => {
       const profile = allProfiles.find((p: any) => p.id === u.id)
@@ -70,7 +87,7 @@ export async function GET(req: Request) {
         created_at: u.created_at,
         last_sign_in_at: u.last_sign_in_at,
         store,
-        subscription: sub || null,
+        subscription: sub || { plan_name: defaultPlan.name, amount: defaultPlan.price_monthly, status: 'active' },
       }
     })
 
