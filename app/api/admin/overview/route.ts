@@ -46,7 +46,6 @@ export async function GET(req: Request) {
     let mrr = 0
     let pastDueCount = 0
 
-    // Calcula MRR para cada estabelecimento ativo
     for (const st of allStores) {
       const sub = allSubs.find((sb: any) => sb.store_id === st.id)
       const status = sub?.status || 'active'
@@ -64,7 +63,6 @@ export async function GET(req: Request) {
       }
     }
 
-    // Conta pendências de parcelas em aberto vencidas
     const todayStr = new Date().toISOString().split('T')[0]
     const overdueInvoicesCount = allPayments.filter(
       (tx: any) => tx.status === 'open' && tx.due_date && tx.due_date < todayStr

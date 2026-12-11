@@ -109,7 +109,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             </button>
           </form>
 
-          <div className="mt-6 pt-4 border-t border-gray-100 text-center">
+          <div className="mt-6 pt-10 border-t border-gray-100 text-center">
             <a href="/" className="text-xs font-semibold text-gray-500 hover:text-gray-800">
               Voltar para a tela inicial
             </a>
