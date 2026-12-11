@@ -43,6 +43,9 @@ export default function Home() {
   const [isBlocked, setIsBlocked] = useState(false)
   const [blockReason, setBlockReason] = useState('')
   const [planName, setPlanName] = useState('Basic')
+  const [purchaseOrderModalOpen, setPurchaseOrderModalOpen] = useState(false)
+  const [poFilterMode, setPoFilterMode] = useState<'urgent' | 'all_suggested'>('urgent')
+  const [poCopied, setPoCopied] = useState(false)
 
   useEffect(() => {
     const activeObj = simulations.find((s: any) => s.id === selectedSimId) || simulations[0] || null;
@@ -334,6 +337,131 @@ export default function Home() {
     }
   }
 
+  const getPurchaseOrderItems = () => {
+    const all = prediction?.items || []
+    if (poFilterMode === 'urgent') {
+      const urgent = all.filter((i: any) => Number(i.suggestedOrder || 0) > 0 && /cr[ií]tico|aten[cç][aã]o|hoje|semana/i.test(`${i.riskStatus} ${i.recommendedOrderDateStr}`))
+      return urgent.length > 0 ? urgent : all.filter((i: any) => Number(i.suggestedOrder || 0) > 0)
+    }
+    return all.filter((i: any) => Number(i.suggestedOrder || 0) > 0)
+  }
+
+  const buildWhatsappOrderText = () => {
+    const poItems = getPurchaseOrderItems()
+    const todayBr = new Date().toLocaleDateString('pt-BR')
+    const activeSim = simulations.find((s: any) => s.id === selectedSimId)
+    const header = [
+      `*ORDEM DE COMPRA - ${(store?.name || 'LOJA').toUpperCase()}*`,
+      store?.cnpj ? `CNPJ: ${store.cnpj}` : null,
+      `Data: ${todayBr} | Lead Time esperado: ${leadTime} dias`,
+      activeSim?.title ? `Referência: ${activeSim.title}` : null,
+      `----------------------------------`,
+    ].filter(Boolean).join('\n')
+
+    const lines = poItems.map((it: any, idx: number) => {
+      const tag = /cr[ií]tico/i.test(it.riskStatus) ? '🔴' : '🟡'
+      return `${idx + 1}. ${tag} *${it.name}* (SKU: ${it.sku})\n   Pedir: *+${it.suggestedOrder} un* (Estoque atual: ${it.current_stock} un)`
+    })
+
+    const totalUnits = poItems.reduce((acc: number, it: any) => acc + Number(it.suggestedOrder || 0), 0)
+    const footer = [
+      `----------------------------------`,
+      `Total de itens: *${poItems.length} SKUs* | Volume total: *${totalUnits} unidades*`,
+      `Gerado via Prosperis`,
+    ].join('\n')
+
+    return `${header}\n${lines.join('\n')}\n${footer}`
+  }
+
+  const handlePrintPurchaseOrderPdf = async () => {
+    const poItems = getPurchaseOrderItems()
+    if (poItems.length === 0) return alert('Nenhum item com sugestão de compra nesta seleção.')
+
+    const todayBr = new Date().toLocaleDateString('pt-BR')
+    const activeSim = simulations.find((s: any) => s.id === selectedSimId)
+    const totalUnits = poItems.reduce((acc: number, it: any) => acc + Number(it.suggestedOrder || 0), 0)
+
+    const rowsHtml = poItems.map((it: any, idx: number) => `
+      <tr>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${idx + 1}</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-family:monospace;">${it.sku || '-'}</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-weight:600;">${it.name}</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.current_stock} un</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.daysToRuptureDisplay}d</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.recommendedOrderDateStr}</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700;color:#065f46;">+${it.suggestedOrder} un</td>
+      </tr>
+    `).join('')
+
+    const win = window.open('', '_blank', 'width=900,height=700')
+    if (!win) return alert('Permita pop-ups no navegador para gerar o PDF da Ordem de Compra.')
+
+    win.document.write(`
+      <!DOCTYPE html>
+      <html lang="pt-BR">
+      <head>
+        <meta charset="UTF-8" />
+        <title>Ordem de Compra - ${store?.name || 'Prosperis'}</title>
+        <style>
+          body { font-family: Arial, sans-serif; color: #111827; padding: 32px; font-size: 12px; }
+          .header { display: flex; justify-content: space-between; border-bottom: 2px solid #065f46; padding-bottom: 14px; margin-bottom: 20px; }
+          h1 { margin: 0; font-size: 20px; color: #064e3b; }
+          .meta { color: #4b5563; font-size: 11px; margin-top: 4px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+          th { background: #f3f4f6; text-align: left; padding: 8px; font-size: 10px; text-transform: uppercase; color: #374151; border-bottom: 1px solid #d1d5db; }
+          .summary { margin-top: 18px; padding: 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; display: flex; justify-content: space-between; font-weight: bold; color: #064e3b; }
+          @media print { body { padding: 12px; } }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <h1>ORDEM DE COMPRA / REPOSIÇÃO</h1>
+            <div class="meta"><strong>${store?.name || 'Estabelecimento'}</strong> ${store?.cnpj ? `• CNPJ: ${store.cnpj}` : ''} ${store?.city ? `• ${store.city}` : ''}</div>
+            ${activeSim?.title ? `<div class="meta">Análise de referência: ${activeSim.title}</div>` : ''}
+          </div>
+          <div style="text-align:right;">
+            <div><strong>Emissão:</strong> ${todayBr}</div>
+            <div class="meta">Lead Time considerado: ${leadTime} dias</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th style="text-align:center;">#</th>
+              <th>SKU</th>
+              <th>Produto</th>
+              <th style="text-align:center;">Estoque</th>
+              <th style="text-align:center;">Ruptura</th>
+              <th style="text-align:center;">Prazo Pedido</th>
+              <th style="text-align:right;">Qtd. Pedir</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <div class="summary">
+          <span>Total de SKUs no pedido: ${poItems.length} itens</span>
+          <span>Volume total sugerido: ${totalUnits} unidades</span>
+        </div>
+        <script>window.onload = function() { window.print(); };</script>
+      </body>
+      </html>
+    `)
+    win.document.close()
+
+    if (store && accessToken) {
+      await fetch('/api/usage/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({
+          store_id: store.id,
+          action_type: 'export_purchase_order_pdf',
+          details: `Ordem de Compra PDF gerada com ${poItems.length} itens (${totalUnits} un)`,
+        }),
+      }).catch(() => {})
+    }
+  }
+
   const handleSimulationChange = async (simId: string) => {
     setSelectedSimId(simId)
     if (store) {
@@ -447,7 +575,86 @@ export default function Home() {
     return (
       <main className="min-h-screen flex justify-center items-center text-emerald-900 font-semibold text-sm">
         A carregar o Prosperis...
-      </main>
+        {purchaseOrderModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 text-xs">
+            <div className="flex justify-between items-center border-b border-gray-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-gray-900">Exportar Ordem de Compra para Fornecedor</h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Gere um PDF limpo para impressão/e-mail ou envie a lista formatada direto pelo WhatsApp.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurchaseOrderModalOpen(false)}
+                className="text-gray-400 hover:text-gray-700 font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200/80">
+              <span className="font-bold text-gray-700">Escopo do Pedido:</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPoFilterMode('urgent')}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${poFilterMode === 'urgent' ? 'bg-emerald-700 text-white' : 'bg-white text-gray-700 border border-gray-200'}`}
+                >
+                  Apenas Urgentes / Semana ({(prediction?.items || []).filter((i: any) => Number(i.suggestedOrder || 0) > 0 && /cr[ií]tico|aten[cç][aã]o|hoje|semana/i.test(`${i.riskStatus} ${i.recommendedOrderDateStr}`)).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPoFilterMode('all_suggested')}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${poFilterMode === 'all_suggested' ? 'bg-emerald-700 text-white' : 'bg-white text-gray-700 border border-gray-200'}`}
+                >
+                  Todos com Sugestão ({(prediction?.items || []).filter((i: any) => Number(i.suggestedOrder || 0) > 0).length})
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="font-bold text-gray-700 block mb-1.5">Prévia da Mensagem para WhatsApp:</label>
+              <textarea
+                readOnly
+                rows={9}
+                value={buildWhatsappOrderText()}
+                className="w-full p-3 rounded-xl border border-gray-300 bg-gray-50 font-mono text-[11px] text-gray-800 leading-relaxed"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(buildWhatsappOrderText())
+                  setPoCopied(true)
+                }}
+                className="bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-2.5 px-4 rounded-xl cursor-pointer"
+              >
+                {poCopied ? '✓ Texto Copiado!' : 'Copiar Texto WhatsApp'}
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(buildWhatsappOrderText())}`}
+                target="_blank"
+                rel="noreferrer"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl"
+              >
+                Enviar no WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={handlePrintPurchaseOrderPdf}
+                className="bg-blue-950 hover:bg-slate-900 text-white font-bold py-2.5 px-5 rounded-xl cursor-pointer"
+              >
+                Gerar PDF / Imprimir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
     )
   }
 
@@ -839,7 +1046,17 @@ export default function Home() {
             {!effectiveBlocked && (
               <>
                 <button onClick={handleExportReport} className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer">
-                  Exportar Plano de Compras (Excel)
+                  Exportar Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPoCopied(false)
+                    setPurchaseOrderModalOpen(true)
+                  }}
+                  className="bg-blue-950 hover:bg-slate-900 text-white font-semibold py-2 px-4 rounded-xl text-xs cursor-pointer"
+                >
+                  Ordem de Compra (PDF / WhatsApp)
                 </button>
                 <a href="/simulations" className="bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold py-2 px-4 rounded-xl text-xs">
                   Gerir Simulações (15d)
