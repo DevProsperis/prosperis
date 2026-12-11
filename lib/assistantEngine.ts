@@ -1,11 +1,21 @@
 import { createClient } from '@supabase/supabase-js'
 
+let cachedWorkingGeminiModel: string | null = null
+
 function getServiceSupabase() {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { persistSession: false } }
   )
+}
+
+function normalizeKey(val: unknown): string {
+  return String(val || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
 }
 
 export async function buildStoreContextSnapshot(storeId: string): Promise<string> {
@@ -37,10 +47,12 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
   const leadTimeDays = Number(latestSim?.lead_time_days ?? store?.lead_time_days ?? 5)
   const coverageTargetDays = Number(latestSim?.coverage_days ?? 15)
 
-  // Descobre a janela de dias do histórico de vendas para calcular o CMD real
+  // Janela de dias do histórico de vendas
   const saleDates = salesList
-    .map((s: any) => String(s.sale_date || s.date || s.created_at || '').split('T')[0])
-    .filter((d: string) => d.length === 10)
+    .map((s: any) =>
+      String(s.sale_date || s.date || s.sold_at || s.data_venda || s.created_at || '').split('T')[0]
+    )
+    .filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d))
     .sort()
 
   let historyWindowDays = 15
@@ -51,22 +63,51 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
     if (diff > 0) historyWindowDays = diff
   }
 
-  // Soma quantidade vendida por product_id ou sku
-  const soldByProductId = new Map<string, number>()
-  const soldBySku = new Map<string, number>()
+  // Indexa vendas por qualquer identificador possível (id, sku, código ou nome normalizado)
+  const soldByKey = new Map<string, number>()
   let totalRevenue = 0
   let totalUnitsSold = 0
 
   for (const s of salesList) {
-    const qty = Number(s.quantity ?? s.qty ?? s.quantidade ?? 0)
-    const rev = Number(s.total_amount ?? s.total ?? s.amount ?? s.valor ?? 0)
+    const qty = Number(s.quantity ?? s.qty ?? s.quantidade ?? s.units ?? s.qtd ?? 0)
+    const rev = Number(s.total_amount ?? s.total ?? s.amount ?? s.valor_total ?? s.valor ?? 0)
     totalUnitsSold += qty
     totalRevenue += rev
-    if (s.product_id) {
-      soldByProductId.set(String(s.product_id), (soldByProductId.get(String(s.product_id)) || 0) + qty)
+
+    const candidateKeys = [
+      s.product_id,
+      s.item_id,
+      s.produto_id,
+      s.sku,
+      s.product_sku,
+      s.code,
+      s.codigo,
+      s.product_name,
+      s.name,
+      s.produto,
+    ]
+    for (const rawKey of candidateKeys) {
+      const k = normalizeKey(rawKey)
+      if (k) {
+        soldByKey.set(k, (soldByKey.get(k) || 0) + qty)
+      }
     }
-    if (s.sku) {
-      soldBySku.set(String(s.sku).toLowerCase(), (soldBySku.get(String(s.sku).toLowerCase()) || 0) + qty)
+  }
+
+  // Tenta extrair itens já calculados caso existam dentro de latestSim
+  const simItemsMap = new Map<string, any>()
+  const rawSimArray =
+    latestSim?.items ||
+    latestSim?.results ||
+    latestSim?.simulation_data ||
+    latestSim?.products_analysis ||
+    latestSim?.data
+  if (Array.isArray(rawSimArray)) {
+    for (const it of rawSimArray) {
+      const k1 = normalizeKey(it.sku || it.SKU || it.code)
+      const k2 = normalizeKey(it.name || it.product_name || it.produto)
+      if (k1) simItemsMap.set(k1, it)
+      if (k2) simItemsMap.set(k2, it)
     }
   }
 
@@ -79,15 +120,39 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
     const cost = Number(p.cost_price ?? p.cost ?? p.custo ?? 0)
     const price = Number(p.sale_price ?? p.price ?? p.preco ?? 0)
 
+    const simMatch = simItemsMap.get(normalizeKey(sku)) || simItemsMap.get(normalizeKey(name))
+
+    // Busca total vendido por id, sku ou nome
     const totalSold =
-      (p.id ? soldByProductId.get(String(p.id)) : undefined) ??
-      (sku !== 'S/N' ? soldBySku.get(String(sku).toLowerCase()) : undefined) ??
+      soldByKey.get(normalizeKey(p.id)) ??
+      soldByKey.get(normalizeKey(sku)) ??
+      soldByKey.get(normalizeKey(name)) ??
       0
 
-    const cmd = Number((totalSold / historyWindowDays).toFixed(2))
-    const ruptureDays = cmd > 0 ? Math.floor(stock / cmd) : null
+    const directCmd = Number(
+      simMatch?.cmd ??
+        simMatch?.daily_avg ??
+        p.cmd ??
+        p.daily_avg ??
+        p.avg_daily_sales ??
+        p.consumo_medio_diario ??
+        0
+    )
+
+    const cmd = directCmd > 0 ? Number(directCmd.toFixed(2)) : Number((totalSold / historyWindowDays).toFixed(2))
+    const ruptureDays =
+      simMatch?.rupture_days != null
+        ? Number(simMatch.rupture_days)
+        : cmd > 0
+        ? Math.floor(stock / cmd)
+        : null
+
     const daysToExpire = expDate
-      ? Math.ceil((new Date(`${String(expDate).split('T')[0]}T00:00:00Z`).getTime() - new Date(`${todayStr}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24))
+      ? Math.ceil(
+          (new Date(`${String(expDate).split('T')[0]}T00:00:00Z`).getTime() -
+            new Date(`${todayStr}T00:00:00Z`).getTime()) /
+            (1000 * 60 * 60 * 24)
+        )
       : null
 
     let urgency = 'Seguro'
@@ -102,7 +167,9 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
     }
 
     const suggestedBuy =
-      cmd > 0 && ruptureDays !== null && ruptureDays <= 30
+      simMatch?.suggested_qty != null
+        ? Number(simMatch.suggested_qty)
+        : cmd > 0 && ruptureDays !== null && ruptureDays <= 30
         ? Math.max(0, Math.ceil(cmd * (coverageTargetDays + leadTimeDays) - stock))
         : 0
 
@@ -122,12 +189,7 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
     }
   })
 
-  // Ordena por menor cobertura primeiro
-  enrichedProducts.sort((a, b) => {
-    const dA = a.ruptureDays ?? 9999
-    const dB = b.ruptureDays ?? 9999
-    return dA - dB
-  })
+  enrichedProducts.sort((a, b) => (a.ruptureDays ?? 9999) - (b.ruptureDays ?? 9999))
 
   const criticalItems = enrichedProducts.filter(
     (p) => p.urgency === 'Zerado' || p.urgency.startsWith('Crítico')
@@ -146,38 +208,17 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
   })
 
   return `
-DADOS REAIS E CALCULADOS DA LOJA (${store?.name || 'Estabelecimento'} | Data: ${todayStr} | Lead Time: ${leadTimeDays} dias | Janela histórico vendas: ${historyWindowDays} dias):
+DADOS REAIS DA LOJA (${store?.name || 'Estabelecimento'} | Data: ${todayStr} | Lead Time: ${leadTimeDays} dias):
 - Total de SKUs: ${enrichedProducts.length}
 - Itens CRÍTICOS / RUPTURA IMINENTE (acabam em até ${leadTimeDays + 1} dias ou zerados): ${criticalItems.length}
 - Itens em ATENÇÃO (acabam entre ${leadTimeDays + 2} e ${coverageTargetDays} dias): ${attentionItems.length}
 - Itens SEM GIRO (parados em estoque sem saída): ${noTurnoverItems.length}
 - Itens com VALIDADE PRÓXIMA (vencem em até 30 dias): ${expiringItems.length}
-- Resumo de vendas registradas: R$ ${totalRevenue.toFixed(2)} (${totalUnitsSold} unidades vendidas)
+- Vendas registradas: R$ ${totalRevenue.toFixed(2)} (${totalUnitsSold} unidades em ${salesList.length} lançamentos)
 
-INVENTÁRIO COMPLETO PRIORIZADO POR URGÊNCIA:
+INVENTÁRIO PRIORIZADO POR URGÊNCIA:
 ${lines.join('\n') || 'Nenhum produto cadastrado.'}
 `.trim()
-}
-
-async function discoverAvailableGeminiModels(apiKey: string): Promise<string[]> {
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
-    )
-    if (!res.ok) return []
-    const data = await res.json().catch(() => ({}))
-    const models = Array.isArray(data?.models) ? data.models : []
-    return models
-      .filter(
-        (m: any) =>
-          Array.isArray(m.supportedGenerationMethods) &&
-          m.supportedGenerationMethods.includes('generateContent') &&
-          String(m.name || '').includes('flash')
-      )
-      .map((m: any) => String(m.name).replace(/^models\//, ''))
-  } catch {
-    return []
-  }
 }
 
 export async function generateAssistantReply(params: {
@@ -188,77 +229,81 @@ export async function generateAssistantReply(params: {
   const storeContext = await buildStoreContextSnapshot(params.storeId)
 
   const systemPrompt = `Você é o Assistente Prosperis, copilo inteligente de estoque e compras da loja.
-Regras de resposta:
-1. Baseie-se SEMPRE nos cálculos de CMD (Consumo Médio Diário), dias para ruptura, status (Crítico, Atenção, Sem Giro) e validade fornecidos abaixo — nunca diga que "está tudo bem" se houver itens Críticos ou em Atenção.
-2. Responda em português do Brasil de forma limpa, escaneável e direta, usando títulos curtos em negrito e listas com marcadores simples (- ).
-3. Sempre mostre para cada item crítico: Nome (SKU), estoque atual, em quantos dias vai acabar e a sugestão de compra.
-4. Destaque alertas de validade curta (menos de 30 dias) com recomendação prática (ex: fracionar compra ou fazer promoção).
+Regras:
+1. Baseie-se SEMPRE nos números de CMD (Consumo Médio Diário), dias para ruptura, status e validade fornecidos abaixo.
+2. Responda em português do Brasil, de forma curta, direta e bem organizada com títulos (### ) e listas (- ).
+3. Para cada item crítico, informe: Nome (SKU), estoque atual, dias para acabar e sugestão de compra.
+4. Destaque alertas de validade curta (<= 30 dias).
 
 ${storeContext}`
 
-  const rawGeminiKey =
+  const geminiKey = (
     process.env.GEMINI_API_KEY ||
     process.env.GOOGLE_API_KEY ||
     process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
     ''
-  const geminiKey = rawGeminiKey.replace(/^["']|["']$/g, '').trim()
+  )
+    .replace(/^["']|["']$/g, '')
+    .trim()
 
-  const rawGroqKey =
-    process.env.GROQ_API_KEY ||
-    process.env.NEXT_PUBLIC_GROQ_API_KEY ||
-    ''
-  const groqKey = rawGroqKey.replace(/^["']|["']$/g, '').trim()
+  const groqKey = (process.env.GROQ_API_KEY || process.env.NEXT_PUBLIC_GROQ_API_KEY || '')
+    .replace(/^["']|["']$/g, '')
+    .trim()
 
   const errors: string[] = []
 
   if (geminiKey) {
-    const preferredModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3-flash-preview']
+    // Prioriza o modelo já validado em cache para resposta imediata (~1.5s)
+    const candidateModels = Array.from(
+      new Set([
+        ...(cachedWorkingGeminiModel ? [cachedWorkingGeminiModel] : []),
+        'gemini-3.5-flash-lite',
+        'gemini-3.8-flash',
+        'gemini-3-flash-preview',
+      ])
+    )
+
     const contents = [
-      ...params.recentHistory.slice(-8).map((m) => ({
+      ...params.recentHistory.slice(-6).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       })),
       { role: 'user', parts: [{ text: params.userMessage }] },
     ]
 
-    const tryGeminiModel = async (model: string): Promise<string | null> => {
+    for (const model of candidateModels) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 9000)
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {
             method: 'POST',
+            signal: controller.signal,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents,
-              generationConfig: { temperature: 0.2, maxOutputTokens: 1000 },
+              generationConfig: { temperature: 0.2, maxOutputTokens: 750 },
             }),
           }
         )
+        clearTimeout(timer)
 
         const data = await res.json().catch(() => ({}))
         if (res.ok) {
           const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
-          if (text) return text.trim()
+          if (text) {
+            cachedWorkingGeminiModel = model
+            return text.trim()
+          }
         } else {
           errors.push(`Gemini (${model}): ${data?.error?.message || res.status}`)
         }
       } catch (e: any) {
-        errors.push(`Gemini (${model}): ${e.message}`)
+        clearTimeout(timer)
+        errors.push(`Gemini (${model}): ${e.name === 'AbortError' ? 'Timeout (9s)' : e.message}`)
       }
-      return null
-    }
-
-    for (const model of preferredModels) {
-      const reply = await tryGeminiModel(model)
-      if (reply) return reply
-    }
-
-    const discovered = await discoverAvailableGeminiModels(geminiKey)
-    for (const model of discovered) {
-      if (preferredModels.includes(model)) continue
-      const reply = await tryGeminiModel(model)
-      if (reply) return reply
     }
   }
 
@@ -266,7 +311,7 @@ ${storeContext}`
     try {
       const messages = [
         { role: 'system', content: systemPrompt },
-        ...params.recentHistory.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+        ...params.recentHistory.slice(-6).map((m) => ({ role: m.role, content: m.content })),
         { role: 'user', content: params.userMessage },
       ]
 
@@ -280,7 +325,7 @@ ${storeContext}`
           model: 'llama-3.3-70b-versatile',
           messages,
           temperature: 0.2,
-          max_tokens: 1000,
+          max_tokens: 750,
         }),
       })
 
@@ -297,8 +342,8 @@ ${storeContext}`
   }
 
   if (!geminiKey && !groqKey) {
-    return 'Nenhuma variável de ambiente de IA foi detectada no servidor.'
+    return 'Nenhuma chave de API configurada no servidor.'
   }
 
-  return `Erro na chamada da IA:\n${errors.join('\n')}`
+  return `Erro ao consultar IA:\n${errors.join('\n')}`
 }
