@@ -67,8 +67,7 @@ export async function GET(req: Request) {
         .from('payment_transactions')
         .select('*')
         .eq('store_id', store.id)
-        .eq('status', 'open')
-        .order('due_date', { ascending: true }),
+        .order('due_date', { ascending: false }),
       admin.from('inventory_simulations').select('*', { count: 'exact', head: true }).eq('store_id', store.id),
       admin
         .from('inventory_simulations')
@@ -130,7 +129,7 @@ export async function GET(req: Request) {
     const planRules = resolvePlanRules(subscription?.plan_name || matchedDbPlan?.name || 'Basic', matchedDbPlan)
 
     const todayStr = new Date().toISOString().split('T')[0]
-    const overdueInvoice = (invoices || []).find((inv: any) => {
+    const overdueInvoice = (invoices || []).filter((i: any) => i.status === 'open').find((inv: any) => {
       if (!inv.due_date) return false
       const graceEnd = addDaysStr(inv.due_date, 5)
       return todayStr > graceEnd
@@ -159,6 +158,7 @@ export async function GET(req: Request) {
       profile: profile || null,
       store,
       subscription: subscription || null,
+      invoices: invoices || [],
       plan: planRules,
       usage: {
         products: 0,
