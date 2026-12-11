@@ -52,6 +52,31 @@ export function formatRefMonth(year: number, month1To12: number): string {
   return `${year}-${String(month1To12).padStart(2, '0')}`
 }
 
+export function getTrialSummary(createdAtIso?: string | null, monthlyPrice = 97) {
+  const createdParts = getBrazilDateParts(createdAtIso)
+  const trialEndParts = addDaysUTC(createdParts, 7)
+  const daysInFirstMonth = getDaysInMonth(trialEndParts.year, trialEndParts.month)
+  const remainingDays = Math.max(0, daysInFirstMonth - trialEndParts.day)
+  const firstBillingAmount = Number(((monthlyPrice / daysInFirstMonth) * remainingDays).toFixed(2))
+
+  const todayParts = getBrazilDateParts()
+  const todayUtc = Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day)
+  const endUtc = Date.UTC(trialEndParts.year, trialEndParts.month - 1, trialEndParts.day)
+  const diffDays = Math.ceil((endUtc - todayUtc) / (1000 * 60 * 60 * 24))
+
+  return {
+    createdAtDate: formatISODate(createdParts),
+    trialEndDate: formatISODate(trialEndParts),
+    isTrialActive: diffDays > 0,
+    daysLeft: Math.max(0, diffDays),
+    firstBillingDate: formatISODate(trialEndParts),
+    firstBillingRefMonth: formatRefMonth(trialEndParts.year, trialEndParts.month),
+    firstBillingAmount,
+    daysCharged: remainingDays,
+    daysInMonth: daysInFirstMonth,
+  }
+}
+
 export function buildYearScheduleForUser(params: {
   createdAtIso?: string | null
   targetYear: number
@@ -70,8 +95,6 @@ export function buildYearScheduleForUser(params: {
   const firstBillingParts = trialEndParts
 
   // Modelo A: Pró-rata até o fim do mês civil sem contar o dia de término dos 7 dias grátis
-  // Ex.: Cadastro 10/12 -> Fim teste 17/12 -> 31 - 17 = 14 dias
-  // Ex.: Cadastro 04/11 -> Fim teste 11/11 -> 30 - 11 = 19 dias
   const daysInFirstMonth = getDaysInMonth(firstBillingParts.year, firstBillingParts.month)
   const remainingDays = Math.max(0, daysInFirstMonth - firstBillingParts.day)
   const firstBillingAmount = Number(
@@ -84,7 +107,6 @@ export function buildYearScheduleForUser(params: {
   for (let m = 1; m <= 12; m++) {
     const refMonth = formatRefMonth(params.targetYear, m)
 
-    // Meses anteriores ao cadastro não são gerados (Pré-cadastro)
     if (
       params.targetYear < createdParts.year ||
       (params.targetYear === createdParts.year && m < createdParts.month)
@@ -92,7 +114,6 @@ export function buildYearScheduleForUser(params: {
       continue
     }
 
-    // Mês em que os 7 dias grátis terminam -> 1ª mensalidade proporcional (Modelo A)
     if (params.targetYear === firstBillingParts.year && m === firstBillingParts.month) {
       const dueDateStr = formatISODate(firstBillingParts)
       if (remainingDays === 0 || firstBillingAmount <= 0) {
@@ -121,7 +142,6 @@ export function buildYearScheduleForUser(params: {
       continue
     }
 
-    // Caso o cadastro ocorra nos últimos dias do mês e os 7 dias grátis cruzem para o mês seguinte
     if (
       params.targetYear === createdParts.year &&
       m === createdParts.month &&
@@ -139,7 +159,6 @@ export function buildYearScheduleForUser(params: {
       continue
     }
 
-    // Meses seguintes -> Mensalidade integral vencendo todo dia 10 (ou dia configurado)
     items.push({
       reference_month: refMonth,
       due_date: formatISODate({ year: params.targetYear, month: m, day: safeDueDay }),
