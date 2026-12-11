@@ -459,7 +459,7 @@ export default function UserFinanceiroPage() {
             1ª Mensalidade Pré-definida ({String(trialSummary.billingStartYearMonth || "").split('-').reverse().join('/')} • {trialSummary.billableDays}/{trialSummary.daysInBillingMonth} dias):
           </span>
           <span className="font-extrabold text-emerald-300 text-sm">
-            R$ {trialSummary.proRataAmount.toFixed(2)}
+            R$ {Number(trialSummary.proRataAmount || 0).toFixed(2)}
           </span>
         </div>
       </div>
@@ -468,7 +468,7 @@ export default function UserFinanceiroPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
           <p className="text-[11px] font-bold uppercase text-gray-400">Recebido em {selectedYear}</p>
-          <p className="text-2xl font-extrabold text-emerald-700 mt-1">R$ {totalPaidYear.toFixed(2)}</p>
+          <p className="text-2xl font-extrabold text-emerald-700 mt-1">R$ {Number(totalPaidYear || 0).toFixed(2)}</p>
           <p className="text-[11px] text-emerald-600 mt-0.5">
             {monthCards.filter((c) => c.computedStatus === 'paid').length} mês(es) pago(s)
           </p>
@@ -476,13 +476,13 @@ export default function UserFinanceiroPage() {
 
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
           <p className="text-[11px] font-bold uppercase text-gray-400">Em Aberto ({selectedYear})</p>
-          <p className="text-2xl font-extrabold text-blue-900 mt-1">R$ {totalOpenYear.toFixed(2)}</p>
+          <p className="text-2xl font-extrabold text-blue-900 mt-1">R$ {Number(totalOpenYear || 0).toFixed(2)}</p>
           <p className="text-[11px] text-gray-500 mt-0.5">Parcelas a vencer</p>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
           <p className="text-[11px] font-bold uppercase text-gray-400">Vencido / Atrasado</p>
-          <p className="text-2xl font-extrabold text-red-600 mt-1">R$ {totalOverdueYear.toFixed(2)}</p>
+          <p className="text-2xl font-extrabold text-red-600 mt-1">R$ {Number(totalOverdueYear || 0).toFixed(2)}</p>
           <p className="text-[11px] text-red-500 mt-0.5">
             {monthCards.filter((c) => c.computedStatus === 'overdue').length} mensalidade(s) vencida(s)
           </p>
@@ -621,7 +621,7 @@ export default function UserFinanceiroPage() {
                       <>
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-bold text-gray-900 text-sm">
-                            R$ {m.expectedAmount.toFixed(2)}
+                            R$ {Number(m.expectedAmount || 0).toFixed(2)}
                           </span>
                           {m.isCustomized ? (
                             <span className="text-[10px] font-bold bg-purple-100 text-purple-900 px-2 py-0.5 rounded-md">
