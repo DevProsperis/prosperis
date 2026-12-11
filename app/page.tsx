@@ -575,86 +575,7 @@ export default function Home() {
     return (
       <main className="min-h-screen flex justify-center items-center text-emerald-900 font-semibold text-sm">
         A carregar o Prosperis...
-        {purchaseOrderModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 text-xs">
-            <div className="flex justify-between items-center border-b border-gray-100 pb-3">
-              <div>
-                <h3 className="text-base font-extrabold text-gray-900">Exportar Ordem de Compra para Fornecedor</h3>
-                <p className="text-[11px] text-gray-500 mt-0.5">
-                  Gere um PDF limpo para impressão/e-mail ou envie a lista formatada direto pelo WhatsApp.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPurchaseOrderModalOpen(false)}
-                className="text-gray-400 hover:text-gray-700 font-bold text-sm cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200/80">
-              <span className="font-bold text-gray-700">Escopo do Pedido:</span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPoFilterMode('urgent')}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${poFilterMode === 'urgent' ? 'bg-emerald-700 text-white' : 'bg-white text-gray-700 border border-gray-200'}`}
-                >
-                  Apenas Urgentes / Semana ({(prediction?.items || []).filter((i: any) => Number(i.suggestedOrder || 0) > 0 && /cr[ií]tico|aten[cç][aã]o|hoje|semana/i.test(`${i.riskStatus} ${i.recommendedOrderDateStr}`)).length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPoFilterMode('all_suggested')}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${poFilterMode === 'all_suggested' ? 'bg-emerald-700 text-white' : 'bg-white text-gray-700 border border-gray-200'}`}
-                >
-                  Todos com Sugestão ({(prediction?.items || []).filter((i: any) => Number(i.suggestedOrder || 0) > 0).length})
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="font-bold text-gray-700 block mb-1.5">Prévia da Mensagem para WhatsApp:</label>
-              <textarea
-                readOnly
-                rows={9}
-                value={buildWhatsappOrderText()}
-                className="w-full p-3 rounded-xl border border-gray-300 bg-gray-50 font-mono text-[11px] text-gray-800 leading-relaxed"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(buildWhatsappOrderText())
-                  setPoCopied(true)
-                }}
-                className="bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-2.5 px-4 rounded-xl cursor-pointer"
-              >
-                {poCopied ? '✓ Texto Copiado!' : 'Copiar Texto WhatsApp'}
-              </button>
-              <a
-                href={`https://wa.me/?text=${encodeURIComponent(buildWhatsappOrderText())}`}
-                target="_blank"
-                rel="noreferrer"
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl"
-              >
-                Enviar no WhatsApp
-              </a>
-              <button
-                type="button"
-                onClick={handlePrintPurchaseOrderPdf}
-                className="bg-blue-950 hover:bg-slate-900 text-white font-bold py-2.5 px-5 rounded-xl cursor-pointer"
-              >
-                Gerar PDF / Imprimir
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </main>
+      </main>
     )
   }
 
@@ -1685,6 +1606,85 @@ export default function Home() {
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+      {purchaseOrderModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 text-xs">
+            <div className="flex justify-between items-center border-b border-gray-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-gray-900">Exportar Ordem de Compra para Fornecedor</h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Gere um PDF limpo para impressão/e-mail ou envie a lista formatada direto pelo WhatsApp.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurchaseOrderModalOpen(false)}
+                className="text-gray-400 hover:text-gray-700 font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200/80">
+              <span className="font-bold text-gray-700">Escopo do Pedido:</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPoFilterMode('urgent')}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${poFilterMode === 'urgent' ? 'bg-emerald-700 text-white' : 'bg-white text-gray-700 border border-gray-200'}`}
+                >
+                  Apenas Urgentes / Semana ({(prediction?.items || []).filter((i: any) => Number(i.suggestedOrder || 0) > 0 && /cr[ií]tico|aten[cç][aã]o|hoje|semana/i.test(`${i.riskStatus} ${i.recommendedOrderDateStr}`)).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPoFilterMode('all_suggested')}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${poFilterMode === 'all_suggested' ? 'bg-emerald-700 text-white' : 'bg-white text-gray-700 border border-gray-200'}`}
+                >
+                  Todos com Sugestão ({(prediction?.items || []).filter((i: any) => Number(i.suggestedOrder || 0) > 0).length})
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="font-bold text-gray-700 block mb-1.5">Prévia da Mensagem para WhatsApp:</label>
+              <textarea
+                readOnly
+                rows={9}
+                value={buildWhatsappOrderText()}
+                className="w-full p-3 rounded-xl border border-gray-300 bg-gray-50 font-mono text-[11px] text-gray-800 leading-relaxed"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(buildWhatsappOrderText())
+                  setPoCopied(true)
+                }}
+                className="bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-2.5 px-4 rounded-xl cursor-pointer"
+              >
+                {poCopied ? '✓ Texto Copiado!' : 'Copiar Texto WhatsApp'}
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(buildWhatsappOrderText())}`}
+                target="_blank"
+                rel="noreferrer"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl"
+              >
+                Enviar no WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={handlePrintPurchaseOrderPdf}
+                className="bg-blue-950 hover:bg-slate-900 text-white font-bold py-2.5 px-5 rounded-xl cursor-pointer"
+              >
+                Gerar PDF / Imprimir
+              </button>
+            </div>
           </div>
         </div>
       )}
