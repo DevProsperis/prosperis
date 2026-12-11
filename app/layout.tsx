@@ -1,3 +1,4 @@
+import ProsperisAssistantWidget from "../components/ProsperisAssistantWidget"
 import './globals.css'
 import type { Metadata } from 'next'
 
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
         {children}
+        <ProsperisAssistantWidget />
       </body>
     </html>
   )
