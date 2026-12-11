@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
+import { supabase } from '../../../../../lib/supabase'
 
 function getBarColor(pct: number, defaultClass: string) {
   if (pct >= 100) return 'bg-red-600'
@@ -15,18 +16,44 @@ export default function UserMonitoramentoPage() {
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    const load = async () => {
-      const adminPass = sessionStorage.getItem('prosperis_admin_pass') || ''
-      const res = await fetch(`/api/admin/users/${userId}?t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: { 'x-admin-password': adminPass },
-      })
-      if (res.ok) setData(await res.json())
-      setLoading(false)
-    }
-    load()
+  const load = useCallback(async () => {
+    const adminPass = sessionStorage.getItem('prosperis_admin_pass') || ''
+    const res = await fetch(`/api/admin/users/${userId}?t=${Date.now()}`, {
+      cache: 'no-store',
+      headers: { 'x-admin-password': adminPass },
+    })
+    if (res.ok) setData(await res.json())
+    setLoading(false)
   }, [userId])
+
+  useEffect(() => {
+    load()
+    const onFocus = () => load()
+    window.addEventListener('focus', onFocus)
+
+    const storeId = data?.store?.id
+    let channel: any = null
+    if (storeId) {
+      channel = supabase
+        .channel(`admin-monitor-${storeId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'inventory_simulations', filter: `store_id=eq.${storeId}` },
+          () => load()
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'assistant_messages', filter: `store_id=eq.${storeId}` },
+          () => load()
+        )
+        .subscribe()
+    }
+
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      if (channel) supabase.removeChannel(channel)
+    }
+  }, [load, data?.store?.id])
 
   if (loading) return <div className="p-8 text-center text-xs text-gray-500">A carregar telemetria de uso...</div>
 
@@ -46,13 +73,15 @@ export default function UserMonitoramentoPage() {
     isUnlimitedAi: false,
   }
 
-  const simPct = rules.isUnlimitedSimulations
-    ? 0
-    : Math.min(100, Math.round((usage.simulations_month / (rules.max_simulations || 4)) * 100))
+  const simUsed = Number(usage.simulations_month || 0)
+  const simMax = Number(rules.max_simulations || 4)
+  const simAvail = Math.max(0, simMax - simUsed)
+  const simPct = rules.isUnlimitedSimulations ? 0 : Math.min(100, Math.round((simUsed / simMax) * 100))
 
-  const aiPct = rules.isUnlimitedAi
-    ? 0
-    : Math.min(100, Math.round((usage.ai_queries_month / (rules.max_ai_queries || 30)) * 100))
+  const aiUsed = Number(usage.ai_queries_month || 0)
+  const aiMax = Number(rules.max_ai_queries || 30)
+  const aiAvail = Math.max(0, aiMax - aiUsed)
+  const aiPct = rules.isUnlimitedAi ? 0 : Math.min(100, Math.round((aiUsed / aiMax) * 100))
 
   return (
     <div className="space-y-6">
@@ -70,23 +99,27 @@ export default function UserMonitoramentoPage() {
         <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
           <p className="text-xs font-bold uppercase text-gray-400">Simulações (Mês Atual)</p>
           <p className="text-3xl font-extrabold text-emerald-700 mt-2">
-            {usage.simulations_month}
+            {simUsed}
             <span className="text-sm font-semibold text-gray-400">
-              {rules.isUnlimitedSimulations ? ' / Ilimitado' : ` / ${rules.max_simulations}`}
+              {rules.isUnlimitedSimulations ? ' / Ilimitado' : ` / ${simMax}`}
             </span>
           </p>
-          <p className="text-xs text-gray-500 mt-1">Histórico total: {usage.simulations} análises</p>
+          <p className="text-xs font-semibold text-emerald-800 mt-1">
+            {rules.isUnlimitedSimulations ? 'Saldo ilimitado' : `${simAvail} disponíveis neste mês`}
+          </p>
         </div>
 
         <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
           <p className="text-xs font-bold uppercase text-gray-400">Consultas Assistente IA (Mês)</p>
           <p className="text-3xl font-extrabold text-blue-900 mt-2">
-            {usage.ai_queries_month}
+            {aiUsed}
             <span className="text-sm font-semibold text-gray-400">
-              {rules.isUnlimitedAi ? ' / Ilimitado' : ` / ${rules.max_ai_queries}`}
+              {rules.isUnlimitedAi ? ' / Ilimitado' : ` / ${aiMax}`}
             </span>
           </p>
-          <p className="text-xs text-gray-500 mt-1">Total acumulado: {usage.ai_queries_total} perguntas</p>
+          <p className="text-xs font-semibold text-blue-900 mt-1">
+            {rules.isUnlimitedAi ? 'Saldo ilimitado' : `${aiAvail} disponíveis neste mês`}
+          </p>
         </div>
 
         <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
@@ -100,13 +133,16 @@ export default function UserMonitoramentoPage() {
         </div>
       </div>
 
-      {/* Mostradores Visuais de Consumo Mensal */}
+      {/* Mostradores Visuais em Tempo Real */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-gray-900">Mostrador de Consumo Mensal do Cliente</h2>
-            <p className="text-xs text-gray-500">
-              Os contadores mensais reiniciam automaticamente no dia 1º de cada mês. A base de produtos é limpa após cada simulação.
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <h2 className="text-base font-bold text-gray-900">Mostrador de Consumo Mensal em Tempo Real</h2>
+            </div>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Atualizado automaticamente conforme o cliente gera simulações ou consulta o Assistente IA.
             </p>
           </div>
           <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 self-start">
@@ -116,16 +152,16 @@ export default function UserMonitoramentoPage() {
 
         <div>
           <div className="flex justify-between text-xs font-semibold mb-1.5">
-            <span className="text-gray-700">Simulações Realizadas no Mês</span>
+            <span className="text-gray-700">Simulações no Mês</span>
             <span className="font-bold text-gray-900">
               {rules.isUnlimitedSimulations
-                ? `${usage.simulations_month} utilizadas (Ilimitado)`
-                : `${usage.simulations_month} / ${rules.max_simulations} (${simPct}%)`}
+                ? `${simUsed} utilizadas • Disponível: Ilimitado`
+                : `${simUsed} utilizadas • ${simAvail} disponíveis (${simPct}%)`}
             </span>
           </div>
           <div className="w-full bg-gray-100 h-3 rounded-full overflow-hidden">
             <div
-              className={`${rules.isUnlimitedSimulations ? 'bg-emerald-500' : getBarColor(simPct, 'bg-emerald-600')} h-full rounded-full transition-all`}
+              className={`${rules.isUnlimitedSimulations ? 'bg-emerald-500' : getBarColor(simPct, 'bg-emerald-600')} h-full rounded-full transition-all duration-300`}
               style={{ width: rules.isUnlimitedSimulations ? '100%' : `${simPct}%` }}
             />
           </div>
@@ -136,20 +172,20 @@ export default function UserMonitoramentoPage() {
             <span className="text-gray-700">Consultas no Assistente IA (Mês)</span>
             <span className="font-bold text-gray-900">
               {rules.isUnlimitedAi
-                ? `${usage.ai_queries_month} utilizadas (Ilimitado)`
-                : `${usage.ai_queries_month} / ${rules.max_ai_queries} (${aiPct}%)`}
+                ? `${aiUsed} utilizadas • Disponível: Ilimitado`
+                : `${aiUsed} utilizadas • ${aiAvail} disponíveis (${aiPct}%)`}
             </span>
           </div>
           <div className="w-full bg-gray-100 h-3 rounded-full overflow-hidden">
             <div
-              className={`${rules.isUnlimitedAi ? 'bg-blue-700' : getBarColor(aiPct, 'bg-blue-800')} h-full rounded-full transition-all`}
+              className={`${rules.isUnlimitedAi ? 'bg-blue-700' : getBarColor(aiPct, 'bg-blue-800')} h-full rounded-full transition-all duration-300`}
               style={{ width: rules.isUnlimitedAi ? '100%' : `${aiPct}%` }}
             />
           </div>
         </div>
 
         <div className="pt-2 border-t border-gray-100 flex flex-wrap justify-between items-center text-xs text-gray-600 gap-2">
-          <span>Capacidade máxima por rodada de importação:</span>
+          <span>Capacidade por simulação:</span>
           <span className="font-bold text-gray-900">
             {rules.isUnlimitedProducts ? 'Produtos ilimitados por simulação' : `Até ${rules.max_products} produtos por simulação`}
           </span>

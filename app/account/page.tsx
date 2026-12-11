@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
+import { useRealtimeQuota } from '../../lib/useRealtimeQuota'
 import { formatCEP, formatCNPJ, formatCPF, formatPhone } from '../../lib/masks'
 
 function getBarColor(pct: number, defaultClass: string) {
@@ -19,6 +20,7 @@ export default function AccountPage() {
 
   const [planInfo, setPlanInfo] = useState<any>(null)
   const [usageInfo, setUsageInfo] = useState<any>(null)
+  const [storeId, setStoreId] = useState<string>('')
 
   const [form, setForm] = useState({
     full_name: '',
@@ -56,6 +58,7 @@ export default function AccountPage() {
         const json = await res.json()
         setPlanInfo(json.plan)
         setUsageInfo(json.usage)
+        if (json.store?.id) setStoreId(json.store.id)
         setForm({
           full_name: json.user?.full_name || '',
           email: json.user?.email || '',
@@ -133,14 +136,17 @@ export default function AccountPage() {
     )
   }
 
-  const simMonth = Number(usageInfo?.simulations_month || 0)
-  const aiMonth = Number(usageInfo?.ai_queries_month || 0)
-  const simPct = planInfo?.isUnlimitedSimulations
+  const liveQuota = useRealtimeQuota(token || null, storeId || null)
+  const activePlan = liveQuota.plan || planInfo
+  const activeUsage = liveQuota.usage || usageInfo
+  const simMonth = Number(activeUsage?.simulations_month || 0)
+  const aiMonth = Number(activeUsage?.ai_queries_month || 0)
+  const simPct = activePlan?.isUnlimitedSimulations
     ? 0
-    : Math.min(100, Math.round((simMonth / (planInfo?.max_simulations || 4)) * 100))
-  const aiPct = planInfo?.isUnlimitedAi
+    : Math.min(100, Math.round((simMonth / (activePlan?.max_simulations || 4)) * 100))
+  const aiPct = activePlan?.isUnlimitedAi
     ? 0
-    : Math.min(100, Math.round((aiMonth / (planInfo?.max_ai_queries || 30)) * 100))
+    : Math.min(100, Math.round((aiMonth / (activePlan?.max_ai_queries || 30)) * 100))
 
   return (
     <main className="min-h-screen bg-[#F8F9FA] p-6 md:p-8">
@@ -160,17 +166,17 @@ export default function AccountPage() {
           </a>
         </header>
 
-        {planInfo && usageInfo && (
+        {activePlan && activeUsage && (
           <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-gray-100">
               <div>
                 <span className="text-gray-400 font-bold uppercase text-[10px]">Plano Contratado</span>
                 <div className="flex items-center gap-2.5 mt-0.5">
-                  <p className="text-xl font-extrabold text-emerald-900">{planInfo.name}</p>
+                  <p className="text-xl font-extrabold text-emerald-900">{activePlan.name}</p>
                   <span className="text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                    {planInfo.isUnlimitedProducts
+                    {activePlan.isUnlimitedProducts
                       ? 'Produtos ilimitados/simulação'
-                      : `Até ${planInfo.max_products} produtos por simulação`}
+                      : `Até ${activePlan.max_products} produtos por simulação`}
                   </span>
                 </div>
               </div>
@@ -184,21 +190,21 @@ export default function AccountPage() {
                 <div className="flex justify-between items-center text-xs font-semibold mb-2">
                   <span className="text-gray-700">Simulações no Mês</span>
                   <span className="font-extrabold text-gray-900">
-                    {planInfo.isUnlimitedSimulations
+                    {activePlan.isUnlimitedSimulations
                       ? `${simMonth} realizadas (Ilimitado)`
-                      : `${simMonth} / ${planInfo.max_simulations} (${simPct}%)`}
+                      : `${simMonth} / ${activePlan.max_simulations} (${simPct}%)`}
                   </span>
                 </div>
                 <div className="w-full bg-gray-200 h-2.5 rounded-full overflow-hidden">
                   <div
-                    className={`${planInfo.isUnlimitedSimulations ? 'bg-emerald-600' : getBarColor(simPct, 'bg-emerald-600')} h-full rounded-full transition-all`}
-                    style={{ width: planInfo.isUnlimitedSimulations ? '100%' : `${simPct}%` }}
+                    className={`${activePlan.isUnlimitedSimulations ? 'bg-emerald-600' : getBarColor(simPct, 'bg-emerald-600')} h-full rounded-full transition-all`}
+                    style={{ width: activePlan.isUnlimitedSimulations ? '100%' : `${simPct}%` }}
                   />
                 </div>
                 <p className="text-[11px] text-gray-500 mt-2">
-                  {planInfo.isUnlimitedSimulations
+                  {activePlan.isUnlimitedSimulations
                     ? 'Seu plano permite gerar quantas simulações precisar.'
-                    : `Restam ${Math.max(0, Number(planInfo.max_simulations) - simMonth)} simulações neste mês.`}
+                    : `Restam ${Math.max(0, Number(activePlan.max_simulations) - simMonth)} simulações neste mês.`}
                 </p>
               </div>
 
@@ -206,21 +212,21 @@ export default function AccountPage() {
                 <div className="flex justify-between items-center text-xs font-semibold mb-2">
                   <span className="text-gray-700">Consultas no Assistente IA (Mês)</span>
                   <span className="font-extrabold text-gray-900">
-                    {planInfo.isUnlimitedAi
+                    {activePlan.isUnlimitedAi
                       ? `${aiMonth} realizadas (Ilimitado)`
-                      : `${aiMonth} / ${planInfo.max_ai_queries} (${aiPct}%)`}
+                      : `${aiMonth} / ${activePlan.max_ai_queries} (${aiPct}%)`}
                   </span>
                 </div>
                 <div className="w-full bg-gray-200 h-2.5 rounded-full overflow-hidden">
                   <div
-                    className={`${planInfo.isUnlimitedAi ? 'bg-blue-800' : getBarColor(aiPct, 'bg-blue-800')} h-full rounded-full transition-all`}
-                    style={{ width: planInfo.isUnlimitedAi ? '100%' : `${aiPct}%` }}
+                    className={`${activePlan.isUnlimitedAi ? 'bg-blue-800' : getBarColor(aiPct, 'bg-blue-800')} h-full rounded-full transition-all`}
+                    style={{ width: activePlan.isUnlimitedAi ? '100%' : `${aiPct}%` }}
                   />
                 </div>
                 <p className="text-[11px] text-gray-500 mt-2">
-                  {planInfo.isUnlimitedAi
+                  {activePlan.isUnlimitedAi
                     ? 'Consultas ilimitadas no copiloto de compras.'
-                    : `Restam ${Math.max(0, Number(planInfo.max_ai_queries) - aiMonth)} perguntas neste mês.`}
+                    : `Restam ${Math.max(0, Number(activePlan.max_ai_queries) - aiMonth)} perguntas neste mês.`}
                 </p>
               </div>
             </div>

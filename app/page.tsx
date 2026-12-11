@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
+import { useRealtimeQuota } from '../lib/useRealtimeQuota'
 import { buildInventoryPrediction, PredictionSummary } from '../lib/prediction'
 import { formatCEP, formatCNPJ, formatCPF, formatPhone } from '../lib/masks'
 import * as XLSX from 'xlsx'
@@ -43,6 +44,7 @@ export default function Home() {
   const [blockReason, setBlockReason] = useState('')
   const [planName, setPlanName] = useState('Basic')
   const [planStats, setPlanStats] = useState<any>(null)
+  const liveQuota = useRealtimeQuota(accessToken || null, store?.id || null)
 
   // Mensalidades e Pix Mercado Pago
   const [openInvoices, setOpenInvoices] = useState<any[]>([])
@@ -923,69 +925,78 @@ export default function Home() {
               </div>
             )}
 
-            {/* Mostrador de Consumo Mensal do Plano */}
-            {planStats && (
-              <div className="bg-white rounded-2xl shadow-sm p-5 border border-gray-100 mb-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-                <div className="md:col-span-3 flex items-center justify-between md:block">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Plano Atual</span>
-                    <div className="text-sm font-extrabold text-emerald-950 flex items-center gap-2">
-                      <span>{planStats.plan.name}</span>
-                      <a href="/account" className="text-[10px] font-bold text-emerald-700 hover:underline">
-                        Detalhes
-                      </a>
+            {/* Mostrador de Consumo Mensal do Plano (Tempo Real) */}
+            {(liveQuota.plan || planStats?.plan) && (() => {
+              const p = liveQuota.plan || planStats.plan;
+              const u = liveQuota.usage || planStats.usage || { simulations_month: 0, ai_queries_month: 0 };
+              const simUsed = Number(u.simulations_month || 0);
+              const simMax = Number(p.max_simulations || 4);
+              const simAvail = Math.max(0, simMax - simUsed);
+              const simPct = p.isUnlimitedSimulations ? 100 : Math.min(100, Math.round((simUsed / simMax) * 100));
+
+              const aiUsed = Number(u.ai_queries_month || 0);
+              const aiMax = Number(p.max_ai_queries || 30);
+              const aiAvail = Math.max(0, aiMax - aiUsed);
+              const aiPct = p.isUnlimitedAi ? 100 : Math.min(100, Math.round((aiUsed / aiMax) * 100));
+
+              return (
+                <div className="bg-white rounded-2xl shadow-sm p-5 border border-gray-100 mb-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                  <div className="md:col-span-3 flex items-center justify-between md:block">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Plano Ativo</span>
+                      </div>
+                      <div className="text-sm font-extrabold text-emerald-950 flex items-center gap-2 mt-0.5">
+                        <span>{p.name}</span>
+                        <a href="/account" className="text-[10px] font-bold text-emerald-700 hover:underline">
+                          Ver detalhes
+                        </a>
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-gray-500 block mt-0.5">
+                      {p.isUnlimitedProducts
+                        ? "Produtos ilimitados/simulação"
+                        : `Até ${p.max_products} prod./simulação`}
+                    </span>
+                  </div>
+
+                  <div className="md:col-span-4 bg-gray-50/70 rounded-xl p-3 border border-gray-100">
+                    <div className="flex justify-between text-[11px] font-semibold mb-1">
+                      <span className="text-gray-600">Simulações (Mês)</span>
+                      <span className="font-extrabold text-gray-900">
+                        {p.isUnlimitedSimulations
+                          ? `${simUsed} usadas • Ilimitado`
+                          : `${simUsed} usadas • ${simAvail} disponíveis`}
+                      </span>
+                    </div>
+                    <div className="w-full bg-gray-200 h-2 rounded-full overflow-hidden">
+                      <div
+                        className={`${!p.isUnlimitedSimulations && simPct >= 100 ? "bg-red-600" : !p.isUnlimitedSimulations && simPct >= 80 ? "bg-amber-500" : "bg-emerald-600"} h-full rounded-full transition-all duration-300`}
+                        style={{ width: `${simPct}%` }}
+                      />
                     </div>
                   </div>
-                  <span className="text-[11px] text-gray-500 block mt-0.5">
-                    {planStats.plan.isUnlimitedProducts
-                      ? "Produtos ilimitados/simulação"
-                      : `Até ${planStats.plan.max_products} prod./simulação`}
-                  </span>
-                </div>
 
-                <div className="md:col-span-4">
-                  <div className="flex justify-between text-[11px] font-semibold mb-1">
-                    <span className="text-gray-600">Simulações no Mês</span>
-                    <span className="font-bold text-gray-900">
-                      {planStats.plan.isUnlimitedSimulations
-                        ? `${planStats.usage.simulations_month || 0} (Ilimitado)`
-                        : `${planStats.usage.simulations_month || 0} / ${planStats.plan.max_simulations}`}
-                    </span>
-                  </div>
-                  <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                    <div
-                      className="bg-emerald-600 h-full rounded-full transition-all"
-                      style={{
-                        width: planStats.plan.isUnlimitedSimulations
-                          ? "100%"
-                          : `${Math.min(100, Math.round(((planStats.usage.simulations_month || 0) / (planStats.plan.max_simulations || 4)) * 100))}%`,
-                      }}
-                    />
+                  <div className="md:col-span-5 bg-gray-50/70 rounded-xl p-3 border border-gray-100">
+                    <div className="flex justify-between text-[11px] font-semibold mb-1">
+                      <span className="text-gray-600">Assistente IA (Mês)</span>
+                      <span className="font-extrabold text-gray-900">
+                        {p.isUnlimitedAi
+                          ? `${aiUsed} usadas • Ilimitado`
+                          : `${aiUsed} usadas • ${aiAvail} disponíveis`}
+                      </span>
+                    </div>
+                    <div className="w-full bg-gray-200 h-2 rounded-full overflow-hidden">
+                      <div
+                        className={`${!p.isUnlimitedAi && aiPct >= 100 ? "bg-red-600" : !p.isUnlimitedAi && aiPct >= 80 ? "bg-amber-500" : "bg-blue-800"} h-full rounded-full transition-all duration-300`}
+                        style={{ width: `${aiPct}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
-
-                <div className="md:col-span-5">
-                  <div className="flex justify-between text-[11px] font-semibold mb-1">
-                    <span className="text-gray-600">Consultas Assistente IA (Mês)</span>
-                    <span className="font-bold text-gray-900">
-                      {planStats.plan.isUnlimitedAi
-                        ? `${planStats.usage.ai_queries_month || 0} (Ilimitado)`
-                        : `${planStats.usage.ai_queries_month || 0} / ${planStats.plan.max_ai_queries}`}
-                    </span>
-                  </div>
-                  <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                    <div
-                      className="bg-blue-800 h-full rounded-full transition-all"
-                      style={{
-                        width: planStats.plan.isUnlimitedAi
-                          ? "100%"
-                          : `${Math.min(100, Math.round(((planStats.usage.ai_queries_month || 0) / (planStats.plan.max_ai_queries || 30)) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Filtros e Lead Time */}
             <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 mb-8 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">

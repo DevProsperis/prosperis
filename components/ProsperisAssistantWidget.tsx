@@ -389,6 +389,7 @@ export default function ProsperisAssistantWidget() {
       const data = await res.json()
       if (res.ok && data?.message) {
         setMessages((prev) => [...prev, data.message])
+        window.dispatchEvent(new Event("prosperis:quota-updated"))
       } else {
         setMessages((prev) => [
           ...prev,
