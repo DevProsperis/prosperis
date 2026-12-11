@@ -88,17 +88,30 @@ export async function generateAssistantReply(params: {
 }): Promise<string> {
   const storeContext = await buildStoreContextSnapshot(params.storeId)
 
-  const systemPrompt = `Você é o Assistente Prosperis, um especialista em gestão de estoque, compras preditivas, prevenção de perdas por validade e uso da plataforma Prosperis.
+  const systemPrompt = `Você é o Assistente Prosperis, especialista em gestão de estoque, compras preditivas, prevenção de perdas por validade e uso da plataforma Prosperis.
 Responda sempre em português do Brasil, de forma objetiva, prática e amigável, usando os dados reais da loja abaixo.
-Se o lojista perguntar algo sobre produtos, vendas, rupturas ou vencimentos que não conste nos dados abaixo, informe com transparência o que consta no cadastro atual e oriente como atualizar no sistema (ex.: aba Estoque, Vendas ou Importação de Planilha).
+Se o lojista perguntar algo sobre produtos, vendas, rupturas ou vencimentos que não conste nos dados abaixo, informe com transparência o que consta no cadastro atual e oriente como atualizar no sistema.
 Nunca invente valores ou produtos que não estejam no contexto. Use listas curtas e negrito para facilitar a leitura rápida.
 
 ${storeContext}`
 
-  const geminiKey = process.env.GEMINI_API_KEY
-  const groqKey = process.env.GROQ_API_KEY
+  const rawGeminiKey =
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
+    ''
+  const geminiKey = rawGeminiKey.replace(/^["']|["']$/g, '').trim()
+
+  const rawGroqKey =
+    process.env.GROQ_API_KEY ||
+    process.env.NEXT_PUBLIC_GROQ_API_KEY ||
+    ''
+  const groqKey = rawGroqKey.replace(/^["']|["']$/g, '').trim()
+
+  const errors: string[] = []
 
   if (geminiKey) {
+    const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']
     const contents = [
       ...params.recentHistory.slice(-8).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
@@ -107,53 +120,71 @@ ${storeContext}`
       { role: 'user', parts: [{ text: params.userMessage }] },
     ]
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents,
-          generationConfig: { temperature: 0.3, maxOutputTokens: 900 },
-        }),
-      }
-    )
+    for (const model of geminiModels) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig: { temperature: 0.3, maxOutputTokens: 900 },
+            }),
+          }
+        )
 
-    if (res.ok) {
-      const data = await res.json()
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
-      if (text) return text.trim()
+        const data = await res.json().catch(() => ({}))
+        if (res.ok) {
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
+          if (text) return text.trim()
+        } else {
+          errors.push(`Gemini (${model}): ${data?.error?.message || res.status}`)
+        }
+      } catch (e: any) {
+        errors.push(`Gemini (${model}): ${e.message}`)
+      }
     }
   }
 
   if (groqKey) {
-    const messages = [
-      { role: 'system', content: systemPrompt },
-      ...params.recentHistory.slice(-8).map((m) => ({ role: m.role, content: m.content })),
-      { role: 'user', content: params.userMessage },
-    ]
+    try {
+      const messages = [
+        { role: 'system', content: systemPrompt },
+        ...params.recentHistory.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+        { role: 'user', content: params.userMessage },
+      ]
 
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${groqKey}`,
-      },
-      body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
-        messages,
-        temperature: 0.3,
-        max_tokens: 900,
-      }),
-    })
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model: 'llama-3.3-70b-versatile',
+          messages,
+          temperature: 0.3,
+          max_tokens: 900,
+        }),
+      })
 
-    if (res.ok) {
-      const data = await res.json()
-      const text = data?.choices?.[0]?.message?.content
-      if (text) return text.trim()
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        const text = data?.choices?.[0]?.message?.content
+        if (text) return text.trim()
+      } else {
+        errors.push(`Groq: ${data?.error?.message || res.status}`)
+      }
+    } catch (e: any) {
+      errors.push(`Groq: ${e.message}`)
     }
   }
 
-  return 'O serviço de IA ainda não está com a chave de API configurada no servidor (GEMINI_API_KEY ou GROQ_API_KEY). Avise o administrador da plataforma para ativar o assistente.'
+  if (!geminiKey && !groqKey) {
+    return 'Nenhuma variável de ambiente de IA foi detectada no servidor (GEMINI_API_KEY, GOOGLE_API_KEY ou GROQ_API_KEY). Verifique se a variável está marcada para Production na Vercel e faça um novo Deploy.'
+  }
+
+  return `A chave de API foi encontrada no servidor, mas o provedor recusou a chamada:\n${errors.join('\n')}`
 }
