@@ -80,7 +80,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
           .from('usage_logs')
           .select('*', { count: 'exact', head: true })
           .eq('store_id', store.id)
-          .in('action_type', ['create_simulation', 'import_spreadsheets'])
+          .eq('action_type', 'create_simulation')
           .gte('created_at', monthStartIso),
         admin
           .from('assistant_messages')

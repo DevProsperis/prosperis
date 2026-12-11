@@ -38,7 +38,7 @@ export async function POST(req: Request) {
         .from('usage_logs')
         .select('*', { count: 'exact', head: true })
         .eq('store_id', storeId)
-        .in('action_type', ['create_simulation', 'import_spreadsheets'])
+        .eq('action_type', 'create_simulation')
         .gte('created_at', monthStartIso),
     ])
     const monthSimulations = Math.max(activeMonthSims || 0, loggedMonthSims || 0)
@@ -166,7 +166,7 @@ export async function POST(req: Request) {
       {
         store_id: storeId,
         user_id: user.id,
-        action_type: 'import_spreadsheets',
+        action_type: simId ? 'reimport_spreadsheets' : 'create_simulation',
         details: `Simulação "${targetSimTitle}" processada (${rawSnapshotProducts.length} produtos únicos) e arquivada no histórico.`,
       },
     ])
