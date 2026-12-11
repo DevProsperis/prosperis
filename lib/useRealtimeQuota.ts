@@ -40,15 +40,17 @@ export function useRealtimeQuota(token: string | null, storeId?: string | null):
     if (!token) return
     refresh()
 
-    // Atualiza ao voltar para a aba do navegador
     const onFocus = () => refresh()
-    // Atualiza imediatamente quando o Assistente IA ou Importação dispararem evento interno
     const onQuotaEvent = () => refresh()
 
     window.addEventListener('focus', onFocus)
     window.addEventListener('prosperis:quota-updated', onQuotaEvent)
 
-    // Escuta em tempo real via Supabase Realtime nas tabelas de simulações e mensagens da IA
+    // Polling de segurança a cada 8s enquanto a aba estiver visível
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh()
+    }, 8000)
+
     let channel: any = null
     if (storeId) {
       channel = supabase
@@ -69,6 +71,7 @@ export function useRealtimeQuota(token: string | null, storeId?: string | null):
     return () => {
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('prosperis:quota-updated', onQuotaEvent)
+      clearInterval(interval)
       if (channel) supabase.removeChannel(channel)
     }
   }, [token, storeId, refresh])

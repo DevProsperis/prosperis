@@ -30,6 +30,9 @@ export default function UserMonitoramentoPage() {
     load()
     const onFocus = () => load()
     window.addEventListener('focus', onFocus)
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, 8000)
 
     const storeId = data?.store?.id
     let channel: any = null
@@ -51,6 +54,7 @@ export default function UserMonitoramentoPage() {
 
     return () => {
       window.removeEventListener('focus', onFocus)
+      clearInterval(interval)
       if (channel) supabase.removeChannel(channel)
     }
   }, [load, data?.store?.id])
