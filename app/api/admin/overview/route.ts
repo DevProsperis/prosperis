@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { verifyAdminRequest } from '../../../../lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
+export const revalidate = 0
 
 export async function GET(req: Request) {
   try {
@@ -42,25 +43,34 @@ export async function GET(req: Request) {
       allPlans.find((p: any) => p.is_active) ||
       allPlans[0] || { name: 'Starter', price_monthly: 97 }
 
+    const defaultPrice = Number(defaultPlan.price_monthly || 97)
+
     let activeSubscriptions = 0
     let mrr = 0
     let pastDueCount = 0
 
-    for (const st of allStores) {
-      const sub = allSubs.find((sb: any) => sb.store_id === st.id)
-      const status = sub?.status || 'active'
+    // Baseia-se nas lojas existentes (e se houver assinaturas explícitas, usa o valor/status delas)
+    if (allStores.length > 0) {
+      for (const st of allStores) {
+        const sub = allSubs.find((sb: any) => sb.store_id === st.id)
+        const status = sub?.status || 'active'
 
-      if (status === 'active') {
-        activeSubscriptions++
-        const matchedPlan = allPlans.find((p: any) => p.id === sub?.plan_id || p.name === sub?.plan_name)
-        const amount =
-          Number(sub?.amount || 0) > 0
-            ? Number(sub.amount)
-            : Number(matchedPlan?.price_monthly || defaultPlan.price_monthly || 97)
-        mrr += amount
-      } else if (status === 'past_due' || status === 'trialing') {
-        pastDueCount++
+        if (status === 'active') {
+          activeSubscriptions++
+          const matchedPlan = allPlans.find((p: any) => p.id === sub?.plan_id || p.name === sub?.plan_name)
+          const amount =
+            Number(sub?.amount || 0) > 0
+              ? Number(sub.amount)
+              : Number(matchedPlan?.price_monthly || defaultPrice)
+          mrr += amount
+        } else if (status === 'past_due' || status === 'trialing') {
+          pastDueCount++
+        }
       }
+    } else if (users.length > 0) {
+      // Fallback caso allStores venha vazio por qualquer razão
+      activeSubscriptions = users.length
+      mrr = users.length * defaultPrice
     }
 
     const todayStr = new Date().toISOString().split('T')[0]
@@ -85,24 +95,31 @@ export async function GET(req: Request) {
         created_at: u.created_at,
         last_sign_in_at: u.last_sign_in_at,
         store,
-        subscription: sub || { plan_name: defaultPlan.name, amount: defaultPlan.price_monthly, status: 'active' },
+        subscription: sub || { plan_name: defaultPlan.name, amount: defaultPrice, status: 'active' },
       }
     })
 
-    return NextResponse.json({
-      kpis: {
-        totalUsers: users.length,
-        totalStores: allStores.length,
-        activeSubscriptions,
-        mrr,
-        pastDueCount,
-        totalProducts: productsCount || 0,
-        totalSales: salesCount || 0,
-        totalSimulations: simulationsCount || 0,
+    return NextResponse.json(
+      {
+        kpis: {
+          totalUsers: users.length,
+          totalStores: allStores.length,
+          activeSubscriptions,
+          mrr,
+          pastDueCount,
+          totalProducts: productsCount || 0,
+          totalSales: salesCount || 0,
+          totalSimulations: simulationsCount || 0,
+        },
+        recentUsers: enrichedUsers.slice(0, 8),
+        recentPayments: allPayments.slice(0, 8),
       },
-      recentUsers: enrichedUsers.slice(0, 8),
-      recentPayments: allPayments.slice(0, 8),
-    })
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
+      }
+    )
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })
   }
