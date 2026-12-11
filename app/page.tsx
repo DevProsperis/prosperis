@@ -314,6 +314,19 @@ export default function Home() {
     }
   }
 
+  useEffect(() => {
+    const activeObj = simulations.find((s: any) => s.id === selectedSimId) || simulations[0] || null;
+    const payload = {
+      simulationId: selectedSimId || "all",
+      simulationTitle: activeObj?.title || "Mais recente",
+      leadTime: leadTime || 5,
+    };
+    try {
+      sessionStorage.setItem("prosperis_active_sim_ctx", JSON.stringify(payload));
+      window.dispatchEvent(new CustomEvent("prosperis:sim-context", { detail: payload }));
+    } catch {}
+  }, [selectedSimId, simulations, leadTime]);
+
   const handleSimulationChange = async (simId: string) => {
     setSelectedSimId(simId)
     if (store) {

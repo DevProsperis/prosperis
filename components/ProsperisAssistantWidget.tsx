@@ -290,7 +290,24 @@ export default function ProsperisAssistantWidget() {
   const [initialLoaded, setInitialLoaded] = useState(false)
   const [token, setToken] = useState<string | null>(null)
   const [hasClientSession, setHasClientSession] = useState(false)
+  const [activeSimCtx, setActiveSimCtx] = useState<{ simulationId: string; simulationTitle: string; leadTime: number }>({
+    simulationId: "all",
+    simulationTitle: "Mais recente",
+    leadTime: 5,
+  })
   const bottomRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("prosperis_active_sim_ctx");
+      if (saved) setActiveSimCtx(JSON.parse(saved));
+    } catch {}
+    const onCtx = (e: any) => {
+      if (e?.detail) setActiveSimCtx(e.detail);
+    };
+    window.addEventListener("prosperis:sim-context", onCtx);
+    return () => window.removeEventListener("prosperis:sim-context", onCtx);
+  }, []);
 
   useEffect(() => {
     const syncAuth = async () => {
@@ -384,7 +401,11 @@ export default function ProsperisAssistantWidget() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ message: content }),
+        body: JSON.stringify({
+          message: content,
+          simulationId: activeSimCtx.simulationId,
+          leadTime: activeSimCtx.leadTime,
+        }),
       })
       const data = await res.json()
       if (res.ok && data?.message) {
@@ -436,7 +457,7 @@ export default function ProsperisAssistantWidget() {
                 </span>
               </div>
               <p className="text-[11px] text-blue-200/90 mt-0.5">
-                Ruptura preditiva, sugestões de compra e validades
+                Analisando: <strong className="text-white">{activeSimCtx.simulationTitle}</strong> • Lead time: {activeSimCtx.leadTime}d
               </p>
             </div>
             <button

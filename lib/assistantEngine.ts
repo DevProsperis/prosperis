@@ -11,28 +11,51 @@ function getServiceSupabase() {
   )
 }
 
-export async function buildStoreContextSnapshot(storeId: string): Promise<string> {
+export async function buildStoreContextSnapshot(
+  storeId: string,
+  simulationId?: string | null,
+  customLeadTime?: number | null
+): Promise<string> {
   const supabase = getServiceSupabase()
   const todayStr = new Date().toISOString().split('T')[0]
 
-  const [{ data: store }, { data: products }, { data: latestSim }] = await Promise.all([
+  let simQuery = supabase
+    .from('inventory_simulations')
+    .select('id, title, lead_time_days, snapshot, created_at')
+    .eq('store_id', storeId)
+    .order('created_at', { ascending: false })
+
+  if (simulationId && simulationId !== 'all') {
+    simQuery = simQuery.eq('id', simulationId)
+  } else {
+    simQuery = simQuery.limit(1)
+  }
+
+  const [{ data: store }, { data: simRows }] = await Promise.all([
     supabase.from('stores').select('*').eq('id', storeId).maybeSingle(),
-    supabase
-      .from('products')
-      .select('*, sales_history(quantity_sold), inventory_simulations(title)')
-      .eq('store_id', storeId),
-    supabase
-      .from('inventory_simulations')
-      .select('lead_time_days, title')
-      .eq('store_id', storeId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+    simQuery,
   ])
 
-  const rawProducts = products || []
-  const leadTime = Number(latestSim?.lead_time_days ?? store?.lead_time_days ?? 5)
+  const activeSim = simRows?.[0] || null
+  let rawProducts: any[] = []
+
+  if (activeSim?.snapshot?.rawProducts && Array.isArray(activeSim.snapshot.rawProducts)) {
+    rawProducts = activeSim.snapshot.rawProducts
+  } else {
+    let prodQuery = supabase
+      .from('products')
+      .select('*, sales_history(quantity_sold), inventory_simulations(title)')
+      .eq('store_id', storeId)
+    if (simulationId && simulationId !== 'all') {
+      prodQuery = prodQuery.eq('simulation_id', simulationId)
+    }
+    const { data: products } = await prodQuery
+    rawProducts = products || []
+  }
+
+  const leadTime = Number(customLeadTime || activeSim?.lead_time_days || store?.lead_time_days || 5)
   const summary = buildInventoryPrediction(rawProducts, leadTime)
+  const simLabel = activeSim?.title ? `Simulação: ${activeSim.title}` : 'Sem simulação ativa'
 
   const formatItem = (it: any) => {
     const rank = it.urgencyRank ? `#${it.urgencyRank}` : 'Sem Rank'
@@ -45,7 +68,7 @@ export async function buildStoreContextSnapshot(storeId: string): Promise<string
   }
 
   return `
-DADOS REAIS E OFICIAIS DA LOJA (${store?.name || 'Estabelecimento'} | Data: ${todayStr} | Lead Time: ${leadTime} dias):
+DADOS REAIS E OFICIAIS DA LOJA (${store?.name || 'Estabelecimento'} | ${simLabel} | Data: ${todayStr} | Lead Time: ${leadTime} dias):
 - Total de SKUs analisados: ${summary.items.length}
 - Comprar Hoje / Zona Crítica (${summary.immediateBuy.length} itens | Total a pedir: ${summary.immediateTotalQty} un | Valor venda estimado: R$ ${summary.immediateTotalValue.toFixed(2)})
 - Programar Compra Esta Semana (${summary.thisWeekBuy.length} itens)
@@ -57,7 +80,7 @@ SÍNTESE EXECUTIVA DO SISTEMA:
 ${summary.executiveInsights.map((ins) => `- ${ins}`).join('\n') || 'Sem insights gerados.'}
 
 LISTA COMPLETA PRIORIZADA POR URGÊNCIA:
-${summary.items.map(formatItem).join('\n') || 'Nenhum produto cadastrado.'}
+${summary.items.map(formatItem).join('\n') || 'Nenhum produto encontrado nesta simulação.'}
 `.trim()
 }
 
@@ -65,8 +88,14 @@ export async function generateAssistantReply(params: {
   storeId: string
   userMessage: string
   recentHistory: Array<{ role: 'user' | 'assistant'; content: string }>
+  simulationId?: string | null
+  leadTime?: number | null
 }): Promise<string> {
-  const storeContext = await buildStoreContextSnapshot(params.storeId)
+  const storeContext = await buildStoreContextSnapshot(
+    params.storeId,
+    params.simulationId,
+    params.leadTime
+  )
 
   const systemPrompt = `Você é o Assistente Prosperis, copiloto de estoque e compras da loja.
 Regras obrigatórias:
@@ -74,7 +103,7 @@ Regras obrigatórias:
 2. Responda em português do Brasil, de forma objetiva e direta.
 3. Use títulos curtos com "### " para separar seções.
 4. Ao listar produtos, copie EXATAMENTE o formato de linha única com barras verticais abaixo (um produto por linha):
-   - ITEM | #1 | Crítico | Nome do Produto (SKU) | Estoque: X un | Ruptura: Y dias (DD/MM/AAAA) | Pedir: Comprar Hoje | Sugestão: +Z un | Validade: OK
+  - ITEM | #1 | Crítico | Nome do Produto (SKU) | Estoque: X un | Ruptura: Y dias (DD/MM/AAAA) | Pedir: Comprar Hoje | Sugestão: +Z un | Validade: OK
 5. Nunca use asteriscos simples (*texto*) e nunca quebre os atributos de um produto em várias linhas.
 
 ${storeContext}`

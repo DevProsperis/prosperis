@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { generateAssistantReply } from '../../../../lib/assistantEngine'
+import { resolvePlanRules } from '../../../../lib/plansConfig'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,14 +23,6 @@ async function resolveUserAndStore(req: Request) {
   if (error || !userData?.user) return null
 
   const userId = userData.user.id
-  const { data: storeByOwner } = await supabase
-    .from('stores')
-    .select('id, name')
-    .eq('user_id', userId)
-    .maybeSingle()
-
-  if (storeByOwner) return { userId, storeId: storeByOwner.id, storeName: storeByOwner.name, supabase }
-
   const { data: profile } = await supabase
     .from('profiles')
     .select('store_id')
@@ -44,6 +37,16 @@ async function resolveUserAndStore(req: Request) {
       .maybeSingle()
     if (store) return { userId, storeId: store.id, storeName: store.name, supabase }
   }
+
+  const { data: storeByOwner } = await supabase
+    .from('stores')
+    .select('id, name')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (storeByOwner) return { userId, storeId: storeByOwner.id, storeName: storeByOwner.name, supabase }
 
   return null
 }
@@ -74,8 +77,36 @@ export async function POST(req: Request) {
 
     const body = await req.json()
     const message = String(body?.message || '').trim()
+    const simulationId = body?.simulationId ? String(body.simulationId) : null
+    const leadTime = body?.leadTime ? Number(body.leadTime) : null
+
     if (!message) {
       return NextResponse.json({ error: 'Mensagem vazia' }, { status: 400 })
+    }
+
+    // Verifica limite mensal de consultas IA do plano ativo
+    const now = new Date()
+    const brNow = new Date(now.getTime() - 3 * 60 * 60 * 1000)
+    const monthStartIso = new Date(Date.UTC(brNow.getUTCFullYear(), brNow.getUTCMonth(), 1, 3, 0, 0)).toISOString()
+
+    const [{ data: subscription }, { count: monthAiCount }] = await Promise.all([
+      ctx.supabase.from('subscriptions').select('plan_name').eq('store_id', ctx.storeId).maybeSingle(),
+      ctx.supabase
+        .from('assistant_messages')
+        .select('*', { count: 'exact', head: true })
+        .eq('store_id', ctx.storeId)
+        .eq('role', 'user')
+        .gte('created_at', monthStartIso),
+    ])
+
+    const planRules = resolvePlanRules(subscription?.plan_name || 'Basic')
+    if (!planRules.isUnlimitedAi && (monthAiCount || 0) >= planRules.max_ai_queries) {
+      return NextResponse.json(
+        {
+          error: `Você atingiu o limite mensal de ${planRules.max_ai_queries} consultas no Assistente IA do plano ${planRules.name}. Aumente seu plano em "Minha Conta" para liberar mais perguntas.`,
+        },
+        { status: 403 }
+      )
     }
 
     // Busca últimas mensagens para contexto da conversa
@@ -91,7 +122,6 @@ export async function POST(req: Request) {
       content: string
     }>
 
-    // Salva pergunta do lojista
     await ctx.supabase.from('assistant_messages').insert({
       store_id: ctx.storeId,
       user_id: ctx.userId,
@@ -100,14 +130,14 @@ export async function POST(req: Request) {
       content: message,
     })
 
-    // Gera resposta com os dados reais da loja
     const reply = await generateAssistantReply({
       storeId: ctx.storeId,
       userMessage: message,
       recentHistory,
+      simulationId,
+      leadTime,
     })
 
-    // Salva resposta da IA
     const { data: savedAssistant } = await ctx.supabase
       .from('assistant_messages')
       .insert({
