@@ -59,6 +59,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Mensalidade não encontrada' }, { status: 404 })
     }
 
+    const { data: ownerStore } = await admin
+      .from('stores')
+      .select('id')
+      .eq('id', invoice.store_id)
+      .eq('user_id', user.id)
+      .maybeSingle()
+
+    if (!ownerStore) {
+      return NextResponse.json({ error: 'Acesso negado a esta fatura.' }, { status: 403 })
+    }
+
     const { data: settings } = await admin
       .from('system_settings')
       .select('*')

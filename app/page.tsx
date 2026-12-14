@@ -938,7 +938,7 @@ export default function Home() {
               Regularize sua mensalidade para continuar usando o Prosperis
             </h2>
             <p className="text-xs text-gray-600 leading-relaxed max-w-lg mx-auto">
-              {blockReason || 'O prazo de tolerância de 5 dias após o vencimento foi encerrado.'}{' '}
+              {blockReason || 'O prazo do período de teste gratuito ou da mensalidade vigente encerrou.'}{' '}
               Assim que o pagamento via Pix for compensado, o acesso completo ao seu painel e aos seus dados será restabelecido automaticamente.
             </p>
 
@@ -1002,7 +1002,7 @@ export default function Home() {
                   <p className="text-xs leading-relaxed">
                     Sua mensalidade (vencimento em{' '}
                     <span className="font-bold">{formatDateBR(nextInvoice.due_date)}</span>) está{' '}
-                    <span className="font-bold">liberada para pagamento em até 5 dias após o vencimento</span>{' '}
+                    <span className="font-bold">disponível para pagamento referente ao ciclo vigente</span>{' '}
                     (prazo limite até <span className="font-bold">{formatDateBR(graceLimitStr)}</span>).
                     {nextInvoice.notes ? ` (${nextInvoice.notes})` : ''}
                   </p>

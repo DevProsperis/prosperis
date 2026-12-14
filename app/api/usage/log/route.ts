@@ -14,6 +14,14 @@ export async function POST(req: Request) {
     const { store_id, action_type, details } = await req.json()
     if (!store_id || !action_type) return NextResponse.json({ ok: false }, { status: 400 })
 
+    const { data: ownedStore } = await admin
+      .from('stores')
+      .select('id')
+      .eq('id', store_id)
+      .eq('user_id', user.id)
+      .maybeSingle()
+    if (!ownedStore) return NextResponse.json({ ok: false }, { status: 403 })
+
     await Promise.all([
       admin.from('usage_logs').insert([
         {

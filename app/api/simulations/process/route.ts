@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '../../../../lib/supabaseAdmin'
 import { buildInventoryPrediction } from '../../../../lib/prediction'
 import { resolvePlanRules } from '../../../../lib/plansConfig'
+import { checkStoreBillingBlock } from '../../../../lib/billingGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +20,23 @@ export async function POST(req: Request) {
     const { storeId, simId, simTitle, stockData = [], salesData = [] } = body
 
     if (!storeId) return NextResponse.json({ error: 'storeId obrigatório' }, { status: 400 })
+
+    // Valida posse da loja pelo usuário autenticado (anti-IDOR)
+    const { data: ownedStore } = await admin
+      .from('stores')
+      .select('id')
+      .eq('id', storeId)
+      .eq('user_id', user.id)
+      .maybeSingle()
+
+    if (!ownedStore) {
+      return NextResponse.json({ error: 'Loja não autorizada para este usuário.' }, { status: 403 })
+    }
+
+    const billingCheck = await checkStoreBillingBlock(storeId)
+    if (billingCheck.blocked) {
+      return NextResponse.json({ error: billingCheck.reason }, { status: 403 })
+    }
     if (stockData.length === 0 && salesData.length === 0) {
       return NextResponse.json({ error: 'Carregue pelo menos um ficheiro de estoque ou vendas.' }, { status: 400 })
     }
@@ -58,7 +76,7 @@ export async function POST(req: Request) {
       )
     }
 
-    if (!simId && !planRules.isUnlimitedSimulations && (monthSimulations || 0) >= planRules.max_simulations) {
+    if (!planRules.isUnlimitedSimulations && (monthSimulations || 0) >= planRules.max_simulations) {
       return NextResponse.json(
         {
           error: `Você atingiu o limite mensal de ${planRules.max_simulations} simulações do plano ${planRules.name}. Faça o upgrade para o plano Pro ou Avançado para liberar mais simulações.`,

@@ -41,7 +41,9 @@ export async function POST(req: Request) {
         .eq('id', invoiceId)
         .maybeSingle()
 
-      if (invoice && invoice.status !== 'paid') {
+      const paidAmount = Number(mpPayment.transaction_amount || 0)
+      const expectedAmount = Number(invoice?.amount || 0)
+      if (invoice && invoice.status !== 'paid' && paidAmount + 0.01 >= expectedAmount) {
         const nowIso = new Date().toISOString()
         await admin
           .from('payment_transactions')

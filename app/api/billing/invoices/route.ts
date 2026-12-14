@@ -73,9 +73,18 @@ export async function POST(req: Request) {
 
     const { data: current } = await admin
       .from('payment_transactions')
-      .select('notes')
+      .select('notes, store_id')
       .eq('id', invoice_id)
       .maybeSingle()
+
+    if (!current) return NextResponse.json({ error: 'Fatura não encontrada' }, { status: 404 })
+    const { data: ownerStore } = await admin
+      .from('stores')
+      .select('id')
+      .eq('id', current.store_id)
+      .eq('user_id', user.id)
+      .maybeSingle()
+    if (!ownerStore) return NextResponse.json({ error: 'Acesso negado' }, { status: 403 })
 
     const nowText = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
     const updatedNotes = current?.notes

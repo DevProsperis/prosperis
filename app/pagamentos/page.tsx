@@ -152,7 +152,7 @@ export default function PagamentosPage() {
           <div>
             <h1 className="text-xl font-extrabold text-emerald-900">Pagamentos e Mensalidades</h1>
             <p className="text-xs text-gray-500 mt-1">
-              {store?.name} • Plano Atual: <strong className="text-gray-800">{plan?.name || 'Basic'}</strong> • Cobrança referente ao mês anterior utilizado (liberação sempre no dia 10).
+              {store?.name} • Plano Atual: <strong className="text-gray-800">{plan?.name || 'Basic'}</strong> • 7 dias grátis no 1º cadastro, seguidos de cobrança proporcional do mês corrente e renovação todo dia 01.
             </p>
           </div>
           <div className="flex items-center gap-2.5">
@@ -202,7 +202,7 @@ export default function PagamentosPage() {
                 <p className="text-xs leading-relaxed">
                   Sua mensalidade (vencimento em{' '}
                   <span className="font-bold">{formatDateBR(inv.due_date)}</span>) está{' '}
-                  <span className="font-bold">liberada para pagamento em até 5 dias após o vencimento</span>{' '}
+                  <span className="font-bold">disponível para pagamento referente ao ciclo vigente</span>{' '}
                   (prazo limite até <span className="font-bold">{formatDateBR(graceLimitStr)}</span>).
                   {inv.notes ? ` (${inv.notes})` : ''}
                 </p>
@@ -224,9 +224,9 @@ export default function PagamentosPage() {
         {/* Próximas Mensalidades (Ciclo em Andamento - Aguardando Dia 10) */}
         {upcomingInvoices.length > 0 && (
           <div className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 space-y-3">
-            <h2 className="text-sm font-extrabold text-gray-900">Ciclo Atual em Utilização (Aguardando Liberação no Dia 10)</h2>
+            <h2 className="text-sm font-extrabold text-gray-900">Ciclo Atual em Utilização (Próximos Ciclos Mensais (Vencimento Dia 01))</h2>
             <p className="text-xs text-gray-500">
-              Como a cobrança é referente ao mês utilizado, o pagamento via Pix desta mensalidade será liberado automaticamente na data de vencimento (dia 10 do mês seguinte).
+              Como a cobrança é referente ao mês utilizado, o pagamento via Pix desta mensalidade será liberado automaticamente na data de vencimento (dia 01 de cada mês).
             </p>
             <div className="divide-y divide-gray-100 border border-gray-200/80 rounded-xl overflow-hidden">
               {upcomingInvoices.map((inv) => (
@@ -298,7 +298,7 @@ export default function PagamentosPage() {
                           )}
                           {inv.status === 'open' && !isReleased && (
                             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800">
-                              Aguardando dia 10
+                              Aguardando dia 01
                             </span>
                           )}
                         </td>

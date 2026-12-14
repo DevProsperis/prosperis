@@ -200,8 +200,9 @@ export function buildYearScheduleForUser(params: {
   monthlyPrice: number
   dueDay?: number
   hasTrial?: boolean
+  singleMonth?: number | null
 }): { items: ScheduleItem[]; trialEndsAtIso: string | null } {
-  const { createdAtIso, targetYear, monthlyPrice, hasTrial = true } = params
+  const { createdAtIso, targetYear, monthlyPrice, hasTrial = true, singleMonth = null } = params
   const createdDate = createdAtIso ? new Date(createdAtIso) : new Date()
   const billingStartDate = hasTrial
     ? new Date(createdDate.getTime() + 7 * 24 * 60 * 60 * 1000)
@@ -217,6 +218,7 @@ export function buildYearScheduleForUser(params: {
   const firstMonth = startParts.year === targetYear ? startParts.month : 1
 
   for (let m = firstMonth; m <= 12; m++) {
+    if (singleMonth && m !== Number(singleMonth)) continue
     const refMonth = `${targetYear}-${String(m).padStart(2, '0')}`
     const daysInMonth = new Date(Date.UTC(targetYear, m, 0)).getUTCDate()
 
@@ -254,5 +256,28 @@ export function buildYearScheduleForUser(params: {
   return {
     items,
     trialEndsAtIso: hasTrial ? billingStartDate.toISOString() : null,
+  }
+}
+
+export function getTrialSummary(createdAtIso?: string | null, monthlyPrice: number = 59.9) {
+  const created = createdAtIso ? new Date(createdAtIso) : new Date()
+  const billingStart = new Date(created.getTime() + 7 * 24 * 60 * 60 * 1000)
+  const createdParts = getBrazilDateParts(created)
+  const startParts = getBrazilDateParts(billingStart)
+  const daysInBillingMonth = new Date(Date.UTC(startParts.year, startParts.month, 0)).getUTCDate()
+  const billableDays = Math.max(1, daysInBillingMonth - startParts.day + 1)
+  const proRataAmount =
+    startParts.day === 1
+      ? Number(monthlyPrice.toFixed(2))
+      : Number(((monthlyPrice * billableDays) / daysInBillingMonth).toFixed(2))
+
+  return {
+    createdDateStr: createdParts.isoDate,
+    createdYearMonth: `${createdParts.year}-${String(createdParts.month).padStart(2, '0')}`,
+    billingStartDateStr: startParts.isoDate,
+    billingStartYearMonth: `${startParts.year}-${String(startParts.month).padStart(2, '0')}`,
+    daysInBillingMonth,
+    billableDays,
+    proRataAmount,
   }
 }

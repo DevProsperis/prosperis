@@ -22,8 +22,6 @@ async function resolveUserStore(req: Request) {
   }
 
   if (!store) {
-    const bCheck = await checkStoreBillingBlock(store.id);
-    if (bCheck.blocked) return NextResponse.json({ error: bCheck.reason }, { status: 403 });
     const { data: st } = await admin
       .from('stores')
       .select('*')
@@ -36,6 +34,11 @@ async function resolveUserStore(req: Request) {
 
   if (!store) {
     return { error: 'Nenhuma loja vinculada a este usuário.', status: 400 }
+  }
+
+  const bCheck = await checkStoreBillingBlock(store.id)
+  if (bCheck.blocked) {
+    return { error: bCheck.reason || 'Acesso suspenso por pendência financeira.', status: 403 }
   }
 
   return { admin, user, store }
