@@ -49,6 +49,7 @@ export default function Home() {
   const [purchaseOrderModalOpen, setPurchaseOrderModalOpen] = useState(false)
   const [poFilterMode, setPoFilterMode] = useState<'urgent' | 'all_suggested'>('urgent')
   const [poCopied, setPoCopied] = useState(false)
+  const [poShowStock, setPoShowStock] = useState(false)
 
   useEffect(() => {
     const activeObj = simulations.find((s: any) => s.id === selectedSimId) || simulations[0] || null;
@@ -364,7 +365,8 @@ export default function Home() {
 
     const lines = poItems.map((it: any, idx: number) => {
       const tag = /cr[ií]tico/i.test(it.riskStatus) ? '🔴' : '🟡'
-      return `${idx + 1}. ${tag} *${it.name}* (SKU: ${it.sku})\n   Pedir: *+${it.suggestedOrder} un* (Estoque atual: ${it.current_stock} un)`
+      const stockInfo = poShowStock ? ` (Estoque atual: ${it.current_stock} un)` : ''
+      return `${idx + 1}. ${tag} *${it.name}* (SKU: ${it.sku})\n   Pedir: *+${it.suggestedOrder} un*${stockInfo}`
     })
 
     const totalUnits = poItems.reduce((acc: number, it: any) => acc + Number(it.suggestedOrder || 0), 0)
@@ -390,7 +392,7 @@ export default function Home() {
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${idx + 1}</td>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-family:monospace;">${it.sku || '-'}</td>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-weight:600;">${it.name}</td>
-        <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.current_stock} un</td>
+        ${poShowStock ? `<td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.current_stock} un</td>` : ''}
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.daysToRuptureDisplay}d</td>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.recommendedOrderDateStr}</td>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700;color:#065f46;">+${it.suggestedOrder} un</td>
@@ -435,7 +437,7 @@ export default function Home() {
               <th style="text-align:center;">#</th>
               <th>SKU</th>
               <th>Produto</th>
-              <th style="text-align:center;">Estoque</th>
+              ${poShowStock ? '<th style="text-align:center;">Estoque</th>' : ''}
               <th style="text-align:center;">Ruptura</th>
               <th style="text-align:center;">Prazo Pedido</th>
               <th style="text-align:right;">Qtd. Pedir</th>
@@ -1697,6 +1699,18 @@ export default function Home() {
                 </button>
               </div>
             </div>
+
+            <label className="flex items-center gap-2.5 bg-gray-50 px-3.5 py-2.5 rounded-xl border border-gray-200/80 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={poShowStock}
+                onChange={(e) => setPoShowStock(e.target.checked)}
+                className="w-4 h-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-600 cursor-pointer"
+              />
+              <span className="font-semibold text-gray-800">
+                Exibir quantidade em estoque atual no pedido (PDF e WhatsApp)
+              </span>
+            </label>
 
             <div>
               <label className="font-bold text-gray-700 block mb-1.5">Prévia da Mensagem para WhatsApp:</label>
