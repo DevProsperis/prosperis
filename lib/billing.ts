@@ -201,7 +201,7 @@ export function buildYearScheduleForUser(params: {
   dueDay?: number
   hasTrial?: boolean
   singleMonth?: number | null
-}): { items: ScheduleItem[]; trialEndsAtIso: string | null } {
+}): { items: ScheduleItem[]; trialEndsAtIso: string | null; error?: string } {
   const { createdAtIso, targetYear, monthlyPrice, hasTrial = true, singleMonth = null } = params
   const createdDate = createdAtIso ? new Date(createdAtIso) : new Date()
   const billingStartDate = hasTrial

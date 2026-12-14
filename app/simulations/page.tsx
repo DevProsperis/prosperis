@@ -80,11 +80,17 @@ export default function SimulationsPage() {
     }
     setCreating(true)
 
-    const { data, error } = await supabase
-      .from('inventory_simulations')
-      .insert([{ store_id: store.id, title, period_days: 15 }])
-      .select()
-      .single()
+    const res = await fetch('/api/simulations', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ title, period_days: 15 }),
+    })
+    const jsonRes = await res.json().catch(() => ({}))
+    const data = jsonRes.simulation
+    const error = !res.ok ? { message: jsonRes.error || 'Erro ao criar simulação' } : null
 
     if (error) {
       alert(`Erro ao criar simulação: ${error.message}`)

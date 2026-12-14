@@ -94,7 +94,7 @@ export async function POST(req: Request) {
           cnpj: cleanCnpj,
           city: city || '',
           phone_whatsapp: phone_whatsapp || '',
-          due_day: 10,
+          due_day: 1,
         }])
         .select()
         .single()

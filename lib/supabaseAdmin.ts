@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 
-export const MASTER_PASSWORD = (process.env.ADMIN_MASTER_PASSWORD || '20208010Xbox@').trim()
+export const MASTER_PASSWORD = (process.env.ADMIN_MASTER_PASSWORD || '').trim()
 
 export function getSupabaseAdmin() {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim()
@@ -25,7 +25,7 @@ export async function verifyAdminRequest(req: Request) {
     (req.headers.get('authorization') || '').replace('Bearer ', '')
   ).trim()
 
-  if (!provided || provided !== MASTER_PASSWORD) {
+  if (!MASTER_PASSWORD || !provided || provided !== MASTER_PASSWORD) {
     return null
   }
 
