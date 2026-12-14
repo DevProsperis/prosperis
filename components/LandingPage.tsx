@@ -10,10 +10,10 @@ interface LandingPageProps {
 }
 
 const CAROUSEL_IMAGES = [
-  'https://images.unsplash.com/photo-1583337130417-3346a1be7dee?auto=format&fit=crop&w=1200&q=80',
-  'https://images.unsplash.com/photo-1516734212186-a967f81ad0d7?auto=format&fit=crop&w=1200&q=80',
-  'https://images.unsplash.com/photo-1601758228041-f3b2795255f1?auto=format&fit=crop&w=1200&q=80',
-  'https://images.unsplash.com/photo-1548199973-03cce0bbc87b?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1556740758-90de374c12ad?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&w=1200&q=80',
 ]
 
 interface ChatMessage {
@@ -148,10 +148,10 @@ export function LandingPage({ onGoogleLogin, authLoading = false, authError = ''
 
           <div className="space-y-3">
             <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-emerald-950 leading-[1.12] tracking-tight">
-              Previsão de Estoque Inteligente para Agropecuárias e Pet Shops.
+              Previsão de Estoque Inteligente para Pequenos Varejos.
             </h1>
             <p className="text-sm sm:text-base text-gray-600 leading-relaxed max-w-xl">
-              Evite rupturas de estoque, reduza capital parado e automatize suas ordens de compra com IA adaptada ao varejo agro e pet.
+              Evite rupturas de estoque, reduza capital parado e automatize suas ordens de compra com IA adaptada ao dia a dia do comércio local.
             </p>
           </div>
 
@@ -161,7 +161,7 @@ export function LandingPage({ onGoogleLogin, authLoading = false, authError = ''
               <img
                 key={src}
                 src={src}
-                alt="Varejo agropecuário e pet shop"
+                alt="Atendimento e gestão em pequeno varejo"
                 className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-1000 ${
                   idx === slideIdx ? 'opacity-100' : 'opacity-0'
                 }`}
