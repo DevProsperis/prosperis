@@ -70,7 +70,8 @@ function getDaysUntilDate(isoDate?: string | null): number | null {
   return Math.ceil((expUtc - todayUtc) / 86400000)
 }
 
-export function buildInventoryPrediction(rawProducts: any[], leadTime: number): PredictionSummary {
+export function buildInventoryPrediction(rawProducts: any[], leadTime: number, purchaseFrequencyDays: number = 30): PredictionSummary {
+  const safeFreqDays = purchaseFrequencyDays > 0 ? purchaseFrequencyDays : 30
   const safeLeadTime = leadTime > 0 ? leadTime : 5
 
   const mapped: PredictionItem[] = rawProducts.map((prod: any) => {
@@ -84,7 +85,7 @@ export function buildInventoryPrediction(rawProducts: any[], leadTime: number): 
     const daysToRuptureExact = cmd > 0 ? currentStock / cmd : null
     const daysToRuptureRounded = daysToRuptureExact !== null ? Math.ceil(daysToRuptureExact) : null
 
-    const targetStock = cmd * (30 + safeLeadTime)
+    const targetStock = cmd * (safeFreqDays + safeLeadTime)
     const suggestedOrder = cmd > 0 && targetStock > currentStock ? Math.ceil(targetStock - currentStock) : 0
     const estimatedOrderValue = suggestedOrder * unitPrice
 
@@ -149,7 +150,7 @@ export function buildInventoryPrediction(rawProducts: any[], leadTime: number): 
           recommendedOrderDateStr = `Por volta de ${addDaysFormatted(daysUntilOrder)}`
           urgencyReason = `Estoque confortável para ${daysToRuptureRounded}d (ruptura estimada em ${ruptureDateStr}).`
         } else {
-          recommendedOrderDateStr = 'Estoque acima de 35d'
+          recommendedOrderDateStr = `Estoque acima de ${safeFreqDays + safeLeadTime}d`
           urgencyReason = `Cobertura alta (${daysToRuptureRounded}d). Aguardar giro antes de nova compra.`
         }
       }

@@ -38,6 +38,9 @@ export default function Home() {
   const [prediction, setPrediction] = useState<PredictionSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [leadTime, setLeadTime] = useState<number>(5)
+  const [purchaseFreqPreset, setPurchaseFreqPreset] = useState<string>('30')
+  const [customFreqDays, setCustomFreqDays] = useState<number>(30)
+  const purchaseFrequencyDays = purchaseFreqPreset === 'custom' ? (customFreqDays > 0 ? customFreqDays : 30) : Number(purchaseFreqPreset)
 
   // Estado de Bloqueio Financeiro / Administrativo
   const [isBlocked, setIsBlocked] = useState(false)
@@ -53,12 +56,13 @@ export default function Home() {
       simulationId: selectedSimId || "all",
       simulationTitle: activeObj?.title || "Mais recente",
       leadTime: leadTime || 5,
+      purchaseFrequencyDays,
     };
     try {
       sessionStorage.setItem("prosperis_active_sim_ctx", JSON.stringify(payload));
       window.dispatchEvent(new CustomEvent("prosperis:sim-context", { detail: payload }));
     } catch {}
-  }, [selectedSimId, simulations, leadTime]);
+  }, [selectedSimId, simulations, leadTime, purchaseFrequencyDays]);
 
   useEffect(() => {
     try {
@@ -179,7 +183,7 @@ export default function Home() {
             setOpenInvoices((invJson.invoices || []).filter((inv: any) => inv.status === 'open'))
           }
 
-          await fetchInventory(resolvedStore.id, 'all', leadTime)
+          await fetchInventory(resolvedStore.id, 'all', leadTime, purchaseFrequencyDays)
         }
       }
       setLoading(false)
@@ -279,7 +283,7 @@ export default function Home() {
         if (json.paid) {
           alert('Pagamento confirmado pelo Mercado Pago! Seu acesso está totalmente liberado.')
           await fetchAccountAndInvoices(accessToken)
-          if (store) await fetchInventory(store.id, selectedSimId, leadTime)
+          if (store) await fetchInventory(store.id, selectedSimId, leadTime, purchaseFrequencyDays)
           setSelectedInvoiceForPix(null)
           return
         }
@@ -318,7 +322,7 @@ export default function Home() {
     const activeSim = simRows?.[0]
 
     if (activeSim?.snapshot?.rawProducts && Array.isArray(activeSim.snapshot.rawProducts)) {
-      const summary = buildInventoryPrediction(activeSim.snapshot.rawProducts, currentLeadTime)
+      const summary = buildInventoryPrediction(activeSim.snapshot.rawProducts, currentLeadTime, currentFreqDays)
       setPrediction(summary)
       return
     }
@@ -332,7 +336,7 @@ export default function Home() {
     const { data: productData } = await query
 
     if (productData) {
-      const summary = buildInventoryPrediction(productData, currentLeadTime)
+      const summary = buildInventoryPrediction(productData, currentLeadTime, currentFreqDays)
       setPrediction(summary)
     }
   }
@@ -353,7 +357,7 @@ export default function Home() {
     const header = [
       `*ORDEM DE COMPRA - ${(store?.name || 'LOJA').toUpperCase()}*`,
       store?.cnpj ? `CNPJ: ${store.cnpj}` : null,
-      `Data: ${todayBr} | Lead Time esperado: ${leadTime} dias`,
+      `Data: ${todayBr} | Ciclo de compra: ${purchaseFrequencyDays}d | Lead Time: ${leadTime}d`,
       activeSim?.title ? `Referência: ${activeSim.title}` : null,
       `----------------------------------`,
     ].filter(Boolean).join('\n')
@@ -422,7 +426,7 @@ export default function Home() {
           </div>
           <div style="text-align:right;">
             <div><strong>Emissão:</strong> ${todayBr}</div>
-            <div class="meta">Lead Time considerado: ${leadTime} dias</div>
+            <div class="meta">Ciclo de compra: ${purchaseFrequencyDays} dias • Lead Time: ${leadTime} dias</div>
           </div>
         </div>
         <table>
@@ -462,11 +466,25 @@ export default function Home() {
     }
   }
 
+  const handleFrequencyPresetChange = async (preset: string) => {
+    setPurchaseFreqPreset(preset)
+    const nextDays = preset === 'custom' ? (customFreqDays > 0 ? customFreqDays : 30) : Number(preset)
+    if (store) await fetchInventory(store.id, selectedSimId, leadTime, nextDays)
+  }
+
+  const handleCustomFrequencyChange = async (days: number) => {
+    const safe = Math.max(1, Math.min(365, days || 1))
+    setCustomFreqDays(safe)
+    if (store && purchaseFreqPreset === 'custom') {
+      await fetchInventory(store.id, selectedSimId, leadTime, safe)
+    }
+  }
+
   const handleSimulationChange = async (simId: string) => {
     setSelectedSimId(simId)
     if (store) {
       setLoading(true)
-      await fetchInventory(store.id, simId, leadTime)
+      await fetchInventory(store.id, simId, leadTime, purchaseFrequencyDays)
       setLoading(false)
     }
   }
@@ -1184,7 +1202,39 @@ export default function Home() {
               <div>
                 <h3 className="text-sm font-bold text-gray-800 mb-2">Prazo de Entrega do Fornecedor (Lead Time)</h3>
                 <div className="flex items-center gap-3">
-                  <input type="number" min="1" max="30" value={leadTime} onChange={(e) => handleLeadTimeChange(Number(e.target.value))} className="px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-32" />
+                  <input type="number" min="1" max="30" value={leadTime} onChange={(e) => handleLeadTimeChange(Number(e.target.value))} className="px-4 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-24" />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-500 uppercase tracking-wider block mb-1.5">
+                    Frequência de Compras
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={purchaseFreqPreset}
+                      onChange={(e) => handleFrequencyPresetChange(e.target.value)}
+                      className="px-3.5 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50"
+                    >
+                      <option value="7">Semanalmente (7 dias)</option>
+                      <option value="15">Quinzenalmente (15 dias)</option>
+                      <option value="30">Mensalmente (30 dias)</option>
+                      <option value="60">A cada 2 meses (60 dias)</option>
+                      <option value="90">A cada 3 meses (90 dias)</option>
+                      <option value="custom">Personalizado (Manual)</option>
+                    </select>
+                    {purchaseFreqPreset === 'custom' && (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="1"
+                          max="365"
+                          value={customFreqDays}
+                          onChange={(e) => handleCustomFrequencyChange(Number(e.target.value))}
+                          className="px-3 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold bg-gray-50 w-20"
+                        />
+                        <span className="text-[11px] font-semibold text-gray-500">dias</span>
+                      </div>
+                    )}
+                  </div>
                   <span className="text-xs font-bold text-emerald-800">dias úteis (recalcula datas de pedido automaticamente)</span>
                 </div>
               </div>
@@ -1349,7 +1399,7 @@ export default function Home() {
                       </h3>
                     </div>
                     <div className="text-xs text-gray-500">
-                      Baseado em janela de 15 dias + Lead Time de <span className="font-bold text-gray-800">{leadTime} dias</span>
+                      Baseado em janela de 15 dias + Ciclo de compra de <span className="font-bold text-gray-800">{purchaseFrequencyDays} dias</span> + Lead Time de <span className="font-bold text-gray-800">{leadTime} dias</span>
                     </div>
                   </div>
 
