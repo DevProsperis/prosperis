@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { useRealtimeQuota } from '../lib/useRealtimeQuota'
 import { buildInventoryPrediction, PredictionSummary } from '../lib/prediction'
+import { LandingPage } from '../components/LandingPage'
+import { ProsperisLogo } from '../components/ProsperisLogo'
 import { formatCEP, formatCNPJ, formatCPF, formatPhone } from '../lib/masks'
 import * as XLSX from 'xlsx'
 
@@ -599,202 +601,14 @@ export default function Home() {
     )
   }
 
-  // TELA INICIAL PÚBLICA (INDEXÁVEL PELO GOOGLE) + ACESSO
+  // TELA INICIAL PÚBLICA MINIMALISTA + ACESSO
   if (!user) {
     return (
-      <main className="min-h-screen bg-[#F8F9FA] text-[#1A1A1A] flex flex-col justify-between">
-        <header className="bg-white border-b border-gray-200">
-          <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-emerald-700 text-white font-bold flex items-center justify-center text-lg">
-                P
-              </div>
-              <span className="text-xl font-extrabold tracking-tight text-emerald-950">Prosperis</span>
-            </div>
-            <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full">
-              7 dias de teste grátis
-            </span>
-          </div>
-        </header>
-
-        <section className="max-w-7xl mx-auto px-6 py-12 md:py-16 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center flex-1">
-          {/* Conteúdo Institucional e SEO */}
-          <div className="lg:col-span-7 space-y-6">
-            <div className="inline-block text-[11px] font-bold uppercase tracking-wider bg-blue-950 text-white px-3 py-1 rounded-md">
-              Inteligência Preditiva para Estoque e Compras
-            </div>
-            <h1 className="text-3xl md:text-5xl font-extrabold text-gray-950 leading-tight">
-              Saiba exatamente o que comprar, quando pedir e evite perdas por validade.
-            </h1>
-            <p className="text-sm md:text-base text-gray-600 leading-relaxed max-w-2xl">
-              O <strong className="text-gray-900">Prosperis</strong> transforma suas planilhas de estoque e vendas em um plano de compras ordenado por urgência. Ideal para agropecuárias, pet shops, lojas de insumos e varejo comercial.
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
-                <h2 className="text-sm font-extrabold text-emerald-900 mb-1.5">Previsão de Ruptura</h2>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  Calcula o Consumo Médio Diário (CMD) e avisa a data exata para emitir o pedido considerando o prazo do fornecedor.
-                </p>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
-                <h2 className="text-sm font-extrabold text-emerald-900 mb-1.5">Lotes e Validade</h2>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  Monitora vencimentos próximos e identifica capital parado em produtos sem giro nos últimos 15 dias.
-                </p>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm">
-                <h2 className="text-sm font-extrabold text-emerald-900 mb-1.5">Importação Simples</h2>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  Suba seus arquivos Excel ou CSV e exporte o relatório pronto de reposição em segundos.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Card de Login / Cadastro */}
-          <div className="lg:col-span-5">
-            <div className="max-w-md mx-auto w-full bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
-              <div className="text-center mb-6">
-                <h2 className="text-2xl font-extrabold text-emerald-950">Acessar Plataforma</h2>
-                <p className="text-xs text-gray-500 mt-1">
-                  Entre na sua conta ou crie seu cadastro com 7 dias grátis
-                </p>
-              </div>
-
-              {message && (
-                <div className="mb-4 p-3 text-xs bg-emerald-50 text-emerald-800 rounded-xl border border-emerald-200 text-center font-medium">
-                  {message}
-                </div>
-              )}
-
-              <button
-                onClick={handleGoogleLogin}
-                type="button"
-                className="w-full bg-white border border-gray-300 rounded-xl py-3 px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50 mb-5 cursor-pointer transition-all shadow-sm"
-              >
-                Entrar com a Conta Google
-              </button>
-
-              <form onSubmit={handleEmailLogin} className="space-y-4">
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
-                    E-mail Profissional
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="contato@sualoja.com.br"
-                    className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm outline-none focus:border-emerald-700"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-4 rounded-xl text-sm cursor-pointer transition-all"
-                >
-                  {authLoading ? 'A enviar...' : 'Receber Código de Acesso'}
-                </button>
-              </form>
-
-              <div className="mt-6 pt-5 border-t border-gray-100 flex justify-center">
-                <a
-                  href="/admin"
-                  className="w-full text-center bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all"
-                >
-                  Central Admin
-                </a>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Tabela de Planos Oficiais Prosperis */}
-        <section className="max-w-7xl mx-auto px-6 pb-16">
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full">
-              Planos Simples e Transparentes
-            </span>
-            <h2 className="text-2xl md:text-3xl font-extrabold text-gray-950 mt-3">
-              Escolha o plano ideal para o ritmo de compras da sua loja
-            </h2>
-            <p className="text-xs md:text-sm text-gray-600 mt-2">
-              Comece com 7 dias grátis. Sem fidelidade e sem precisar trocar seu sistema atual.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white rounded-2xl border border-gray-200 p-7 shadow-sm flex flex-col justify-between">
-              <div>
-                <h3 className="text-lg font-extrabold text-gray-900">Basic</h3>
-                <p className="text-xs text-gray-500 mt-1">Para lojas de bairro e compras semanais</p>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-emerald-900">R$ 49,90</span>
-                  <span className="text-xs text-gray-500">/mês</span>
-                </div>
-                <ul className="mt-6 space-y-2.5 text-xs text-gray-700 font-medium">
-                  <li>✓ <strong>4 simulações</strong> por mês</li>
-                  <li>✓ Até <strong>150 produtos</strong> por simulação</li>
-                  <li>✓ <strong>30 consultas/mês</strong> no Assistente IA</li>
-                  <li>✓ Alertas de ruptura, lote e validade (FEFO)</li>
-                </ul>
-              </div>
-              <div className="mt-6 pt-4 border-t border-gray-100 text-[11px] text-gray-500">
-                7 dias grátis para testar
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border-2 border-emerald-600 p-7 shadow-md flex flex-col justify-between relative">
-              <span className="absolute -top-3 right-6 bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full">
-                Mais Escolhido
-              </span>
-              <div>
-                <h3 className="text-lg font-extrabold text-emerald-950">Pro</h3>
-                <p className="text-xs text-gray-500 mt-1">Para agropecuárias e pet shops em crescimento</p>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-emerald-700">R$ 59,90</span>
-                  <span className="text-xs text-gray-500">/mês</span>
-                </div>
-                <ul className="mt-6 space-y-2.5 text-xs text-gray-700 font-medium">
-                  <li>✓ <strong>20 simulações</strong> por mês</li>
-                  <li>✓ Até <strong>500 produtos</strong> por simulação</li>
-                  <li>✓ <strong>90 consultas/mês</strong> no Assistente IA</li>
-                  <li>✓ Histórico completo e exportação de compras</li>
-                </ul>
-              </div>
-              <div className="mt-6 pt-4 border-t border-gray-100 text-[11px] text-emerald-800 font-semibold">
-                7 dias grátis para testar
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-gray-200 p-7 shadow-sm flex flex-col justify-between">
-              <div>
-                <h3 className="text-lg font-extrabold text-blue-950">Avançado</h3>
-                <p className="text-xs text-gray-500 mt-1">Para operações de alto giro sem limites</p>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold text-blue-950">R$ 69,90</span>
-                  <span className="text-xs text-gray-500">/mês</span>
-                </div>
-                <ul className="mt-6 space-y-2.5 text-xs text-gray-700 font-medium">
-                  <li>✓ <strong>Simulações ilimitadas</strong></li>
-                  <li>✓ <strong>Produtos ilimitados</strong> por simulação</li>
-                  <li>✓ <strong>Consultas ilimitadas</strong> no Assistente IA</li>
-                  <li>✓ Prioridade total e análises ilimitadas</li>
-                </ul>
-              </div>
-              <div className="mt-6 pt-4 border-t border-gray-100 text-[11px] text-gray-500">
-                7 dias grátis para testar
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <footer className="bg-white border-t border-gray-200 py-5 px-6 text-center text-xs text-gray-500">
-          Prosperis — Gestão Preditiva de Estoque e Inteligência Comercial
-        </footer>
-      </main>
+      <LandingPage
+        onGoogleLogin={handleGoogleLogin}
+        authLoading={false}
+        authError={''}
+      />
     )
   }
 
