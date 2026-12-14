@@ -4,6 +4,7 @@ interface ProsperisLogoProps {
   size?: 'sm' | 'md' | 'lg'
   showTag?: boolean
   tagText?: string
+  iconOnly?: boolean
   className?: string
 }
 
@@ -11,6 +12,7 @@ export function ProsperisLogo({
   size = 'md',
   showTag = false,
   tagText = 'SaaS Preditivo',
+  iconOnly = false,
   className = '',
 }: ProsperisLogoProps) {
   const iconDim = size === 'sm' ? 28 : size === 'lg' ? 40 : 34
@@ -53,7 +55,7 @@ export function ProsperisLogo({
         />
       </svg>
 
-      <span className={textClass}>Prosperis</span>
+      {!iconOnly && <span className={textClass}>Prosperis</span>}
 
       {showTag && (
         <span className="hidden sm:inline-block text-[11px] font-semibold text-gray-500 bg-gray-100 px-2.5 py-0.5 rounded-md border border-gray-200/70">

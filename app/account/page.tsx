@@ -1,5 +1,7 @@
 'use client'
 
+import { ProsperisLogo } from '../../components/ProsperisLogo'
+
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatCEP, formatCNPJ, formatCPF, formatPhone } from '../../lib/masks'

@@ -123,9 +123,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <header className="bg-white border-b border-gray-200 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-6 py-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-950 text-white font-bold flex items-center justify-center text-base">
-              P
-            </div>
             <div>
               <div className="flex items-center gap-2">
                 <ProsperisLogo size="sm" />
