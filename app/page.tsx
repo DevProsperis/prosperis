@@ -884,7 +884,7 @@ export default function Home() {
         <header className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
           <div>
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">P</div>
+              <ProsperisLogo size="sm" iconOnly />
               <h1 className="text-xl font-extrabold text-emerald-900">{store.name}</h1>
               <span className="text-[10px] font-bold uppercase bg-emerald-50 text-emerald-800 px-2.5 py-0.5 rounded-md">
                 Plano {planName}
@@ -1661,6 +1661,15 @@ export default function Home() {
           </div>
         </div>
       )}
+      <footer className="max-w-7xl mx-auto mt-10 pt-4 pb-6 border-t border-gray-200/70 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-gray-400">
+        <span>Prosperis • Inteligência Preditiva de Estoque</span>
+        <a
+          href="/admin"
+          className="text-gray-400 hover:text-gray-600 transition underline-offset-2 hover:underline"
+        >
+          Acesso Administrativo
+        </a>
+      </footer>
     </main>
   )
 }
