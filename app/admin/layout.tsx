@@ -1,6 +1,6 @@
-import { ProsperisLogo } from '../../components/ProsperisLogo'
 'use client'
 
+import { ProsperisLogo } from '../../components/ProsperisLogo'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 
