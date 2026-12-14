@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '../../../lib/supabaseAdmin'
-import { buildYearScheduleForUser, getBrazilDateParts } from '../../../lib/billing'
+import {
+  buildYearScheduleForUser,
+  getBrazilDateParts,
+  isValidCNPJ,
+  isValidCPF,
+  sanitizeDigits,
+} from '../../../lib/billing'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,13 +34,32 @@ export async function POST(req: Request) {
       neighborhood,
       city,
       state_uf,
+      plan_name,
     } = body
 
-    if (!store_name || !cnpj || !city) {
-      return NextResponse.json({ error: 'Nome da loja, CNPJ e cidade são obrigatórios.' }, { status: 400 })
+    const cleanCpf = sanitizeDigits(cpf || '')
+    const cleanCnpj = sanitizeDigits(cnpj || '')
+    const cleanPhone = sanitizeDigits(phone_whatsapp || phone || '')
+    const normalizedEmail = String(user.email || '').trim().toLowerCase()
+
+    // 1. Validação estrita de preenchimento obrigatório
+    if (!full_name || String(full_name).trim().length < 3) {
+      return NextResponse.json({ error: 'Informe seu nome completo.' }, { status: 400 })
+    }
+    if (!cleanCpf || !isValidCPF(cleanCpf)) {
+      return NextResponse.json({ error: 'CPF inválido. Verifique os 11 dígitos.' }, { status: 400 })
+    }
+    if (!cleanCnpj || !isValidCNPJ(cleanCnpj)) {
+      return NextResponse.json({ error: 'CNPJ inválido. Verifique os 14 dígitos.' }, { status: 400 })
+    }
+    if (!store_name || !city) {
+      return NextResponse.json({ error: 'Nome da loja e cidade são obrigatórios.' }, { status: 400 })
+    }
+    if (cleanPhone.length < 10) {
+      return NextResponse.json({ error: 'Informe um WhatsApp válido com DDD.' }, { status: 400 })
     }
 
-    // Verifica se já possui loja
+    // 2. Verifica se o usuário atual já possui loja
     const { data: existingStore } = await admin
       .from('stores')
       .select('*')
@@ -47,69 +72,120 @@ export async function POST(req: Request) {
       return NextResponse.json({ store: existingStore })
     }
 
+    // 3. Bloqueio de duplicidade: apenas 1 cadastro por CPF, 1 por CNPJ e 1 por e-mail
+    const [{ data: existingCpf }, { data: existingCnpj }, { data: existingEmail }] = await Promise.all([
+      admin.from('profiles').select('id').eq('cpf', cleanCpf).neq('id', user.id).limit(1).maybeSingle(),
+      admin.from('stores').select('id').eq('cnpj', cleanCnpj).limit(1).maybeSingle(),
+      admin.from('profiles').select('id').ilike('email', normalizedEmail).neq('id', user.id).limit(1).maybeSingle(),
+    ])
+
+    if (existingCpf) {
+      return NextResponse.json({ error: 'Este CPF já está vinculado a uma conta cadastrada no Prosperis.' }, { status: 400 })
+    }
+    if (existingCnpj) {
+      return NextResponse.json({ error: 'Este CNPJ já está vinculado a uma loja cadastrada no Prosperis.' }, { status: 400 })
+    }
+    if (existingEmail) {
+      return NextResponse.json({ error: 'Este e-mail já possui cadastro no Prosperis.' }, { status: 400 })
+    }
+
+    // 4. Verifica histórico permanente de teste grátis (anti-fraude caso conta antiga tenha sido excluída)
+    const { data: priorTrial } = await admin
+      .from('trial_history')
+      .select('id')
+      .or(`cpf_cnpj.eq.${cleanCpf},cpf_cnpj.eq.${cleanCnpj},email.ilike.${normalizedEmail}`)
+      .limit(1)
+      .maybeSingle()
+
+    const eligibleForTrial = !priorTrial
+
+    // 5. Resolve o plano escolhido pelo cliente (Basic, Pro ou Avançado)
+    const { data: allPlans } = await admin.from('plans').select('*').eq('is_active', true)
+    const requestedPlanName = String(plan_name || 'Pro').trim()
+    const matchedPlan = (allPlans || []).find(
+      (p: any) => String(p.name || '').toLowerCase() === requestedPlanName.toLowerCase()
+    ) || (allPlans || [])[0]
+
+    const resolvedPlanName = matchedPlan?.name || (['Basic', 'Pro', 'Avançado'].includes(requestedPlanName) ? requestedPlanName : 'Pro')
+    const defaultPrices: Record<string, number> = { Basic: 49.9, Pro: 59.9, Avançado: 69.9 }
+    const monthlyPrice = Number(matchedPlan?.price_monthly || defaultPrices[resolvedPlanName] || 59.9)
+
+    const nowIso = new Date().toISOString()
+    const trialEndsAtIso = eligibleForTrial
+      ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+      : null
+
     const { data: newStore, error: storeErr } = await admin
       .from('stores')
       .insert([
         {
           user_id: user.id,
-          name: store_name.trim(),
-          cnpj: cnpj.trim(),
-          phone_whatsapp: (phone_whatsapp || phone || '').trim(),
-          zip_code: (zip_code || '').trim(),
-          street: (street || '').trim(),
-          street_number: (street_number || '').trim(),
-          neighborhood: (neighborhood || '').trim(),
-          city: city.trim(),
-          state_uf: (state_uf || '').trim().toUpperCase(),
-          due_day: 10,
+          name: String(store_name).trim(),
+          cnpj: cleanCnpj,
+          cpf_cnpj: cleanCnpj,
+          owner_name: String(full_name).trim(),
+          whatsapp: cleanPhone,
+          phone_whatsapp: cleanPhone,
+          zip_code: String(zip_code || '').trim(),
+          street: String(street || '').trim(),
+          street_number: String(street_number || '').trim(),
+          neighborhood: String(neighborhood || '').trim(),
+          city: String(city).trim(),
+          state_uf: String(state_uf || '').trim().toUpperCase(),
+          onboarding_completed: true,
+          plan_name: resolvedPlanName,
+          subscription_status: eligibleForTrial ? 'trialing' : 'pending_payment',
+          trial_ends_at: trialEndsAtIso,
+          due_day: 1,
         },
       ])
       .select()
       .single()
 
     if (storeErr || !newStore) {
-      const msg = storeErr?.message?.includes('stores_cnpj_key')
-        ? 'Este CNPJ já está cadastrado no sistema.'
-        : storeErr?.message || 'Erro ao cadastrar estabelecimento.'
+      const msg =
+        storeErr?.message?.includes('cnpj') || storeErr?.message?.includes('cpf_cnpj')
+          ? 'Este CNPJ já está cadastrado no sistema.'
+          : storeErr?.message || 'Erro ao cadastrar estabelecimento.'
       return NextResponse.json({ error: msg }, { status: 400 })
     }
 
-    const resolvedName =
-      (full_name || user.user_metadata?.full_name || user.email?.split('@')[0] || 'Lojista').trim()
+    const resolvedName = String(full_name).trim()
 
     await admin.from('profiles').upsert([
       {
         id: user.id,
         store_id: newStore.id,
         full_name: resolvedName,
-        email: user.email,
-        cpf: (cpf || '').trim(),
-        phone: (phone || phone_whatsapp || '').trim(),
+        email: normalizedEmail,
+        cpf: cleanCpf,
+        phone: cleanPhone,
         role: 'admin',
         status: 'active',
-        last_seen_at: new Date().toISOString(),
+        last_seen_at: nowIso,
       },
     ])
 
-    // Vincular plano inicial padrão (Starter ou menor plano ativo)
-    const { data: defaultPlan } = await admin
-      .from('plans')
-      .select('*')
-      .eq('is_active', true)
-      .order('price_monthly', { ascending: true })
-      .limit(1)
-      .maybeSingle()
-
-    const planName = defaultPlan?.name || 'Starter'
-    const monthlyPrice = Number(defaultPlan?.price_monthly || 97)
+    // Registra permanentemente no histórico de trials para impedir segundo teste gratuito
+    if (eligibleForTrial && trialEndsAtIso) {
+      await admin.from('trial_history').insert([
+        {
+          cpf_cnpj: cleanCnpj,
+          email: normalizedEmail,
+          first_store_id: newStore.id,
+          trial_started_at: nowIso,
+          trial_ended_at: trialEndsAtIso,
+        },
+      ])
+    }
 
     const { data: createdSub } = await admin
       .from('subscriptions')
       .insert([
         {
           store_id: newStore.id,
-          plan_id: defaultPlan?.id || null,
-          plan_name: planName,
+          plan_id: matchedPlan?.id || null,
+          plan_name: resolvedPlanName,
           amount: monthlyPrice,
           status: 'active',
           payment_method: 'Pix',
@@ -118,13 +194,14 @@ export async function POST(req: Request) {
       .select()
       .single()
 
-    // Gerar carnê anual a partir do mês de cadastro (7 dias grátis + 1ª mensalidade proporcional)
-    const createdParts = getBrazilDateParts(user.created_at)
+    // Gera o cronograma do ano: 7 dias grátis + cobrança proporcional do mês corrente + mensalidades antecipadas
+    const createdParts = getBrazilDateParts(nowIso)
     const schedule = buildYearScheduleForUser({
-      createdAtIso: user.created_at,
+      createdAtIso: nowIso,
       targetYear: createdParts.year,
       monthlyPrice,
-      dueDay: 10,
+      dueDay: 1,
+      hasTrial: eligibleForTrial,
     })
 
     if (schedule.items.length > 0) {
@@ -134,7 +211,7 @@ export async function POST(req: Request) {
           subscription_id: createdSub?.id || null,
           reference_month: item.reference_month,
           due_date: item.due_date,
-          plan_name: planName,
+          plan_name: resolvedPlanName,
           amount: item.amount,
           status: item.status,
           payment_method: 'Pix',
@@ -149,11 +226,17 @@ export async function POST(req: Request) {
         store_id: newStore.id,
         user_id: user.id,
         action_type: 'account_created',
-        details: `Auto-cadastro concluído para ${newStore.name} (Plano ${planName})`,
+        details: `Cadastro concluído para ${newStore.name} (Plano ${resolvedPlanName} | ${
+          eligibleForTrial ? '7 dias grátis ativados' : 'Sem novo teste grátis'
+        })`,
       },
     ])
 
-    return NextResponse.json({ store: newStore })
+    return NextResponse.json({
+      store: newStore,
+      eligibleForTrial,
+      trialEndsAt: trialEndsAtIso,
+    })
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 })
   }

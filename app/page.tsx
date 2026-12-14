@@ -6,6 +6,7 @@ import { useRealtimeQuota } from '../lib/useRealtimeQuota'
 import { buildInventoryPrediction, PredictionSummary } from '../lib/prediction'
 import { LandingPage } from '../components/LandingPage'
 import { ProsperisLogo } from '../components/ProsperisLogo'
+import { PLANS, PlanId, calculateCurrentMonthProRata } from '../lib/billing'
 import { formatCEP, formatCNPJ, formatCPF, formatPhone } from '../lib/masks'
 import * as XLSX from 'xlsx'
 
@@ -105,6 +106,7 @@ export default function Home() {
     neighborhood: '',
     city: '',
     state_uf: '',
+    plan_name: 'Pro',
   })
   const [savingStore, setSavingStore] = useState(false)
 
@@ -617,9 +619,12 @@ export default function Home() {
     return (
       <main className="min-h-screen flex flex-col justify-center items-center p-6">
         <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
-          <div className="text-center mb-6">
-            <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-3 py-1 rounded-full">
-              7 Dias de Teste Grátis Inclusos
+          <div className="text-center mb-6 space-y-2">
+            <div className="flex justify-center mb-2">
+              <ProsperisLogo size="md" />
+            </div>
+            <span className="inline-block text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-900 px-3 py-1 rounded-full">
+              7 Dias de Teste Grátis no Primeiro Cadastro
             </span>
             <h1 className="text-2xl font-extrabold text-emerald-950 mt-2">Configure o seu Estabelecimento</h1>
             <p className="text-xs text-gray-500 mt-1">
@@ -640,10 +645,11 @@ export default function Home() {
                 />
               </div>
               <div>
-                <label className="font-bold text-gray-700 block mb-1">CPF</label>
+                <label className="font-bold text-gray-700 block mb-1">CPF *</label>
                 <input
                   type="text"
                   inputMode="numeric"
+                  required
                   value={onboardingForm.cpf}
                   onChange={(e) => setOnboardingForm({ ...onboardingForm, cpf: formatCPF(e.target.value) })}
                   placeholder="000.000.000-00"
@@ -758,6 +764,67 @@ export default function Home() {
                   className="w-full px-3 py-2.5 rounded-xl border border-gray-300"
                 />
               </div>
+            </div>
+
+                        {/* Seleção de Plano e Regra Proporcional do Mês Corrente */}
+            <div className="pt-2 space-y-2.5">
+              <label className="font-bold text-gray-700 block">Escolha seu Plano *</label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {(['Basic', 'Pro', 'Avançado'] as PlanId[]).map((pid) => {
+                  const p = PLANS[pid]
+                  const selected = onboardingForm.plan_name === pid
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => setOnboardingForm({ ...onboardingForm, plan_name: pid })}
+                      className={`text-left p-3.5 rounded-2xl border-2 transition cursor-pointer ${
+                        selected
+                          ? 'border-emerald-700 bg-emerald-50/40'
+                          : 'border-gray-200 bg-white hover:border-emerald-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-extrabold text-gray-900">{p.name}</span>
+                        {pid === 'Pro' && (
+                          <span className="text-[9px] font-extrabold uppercase bg-emerald-800 text-white px-2 py-0.5 rounded-full">
+                            Mais Escolhido
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1">
+                        <span className="text-base font-extrabold text-emerald-950">
+                          R$ {p.monthlyPrice.toFixed(2).replace('.', ',')}
+                        </span>
+                        <span className="text-[10px] text-gray-500">/mês</span>
+                      </div>
+                      <p className="text-[10px] text-gray-600 mt-1">
+                        {p.maxSimulations === null
+                          ? 'Simulações e produtos ilimitados'
+                          : `${p.maxSimulations} sim/mês • até ${p.maxProductsPerSim} prod/sim`}
+                      </p>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {(() => {
+                const afterTrial = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+                const preview = calculateCurrentMonthProRata(onboardingForm.plan_name || 'Pro', afterTrial)
+                return (
+                  <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 text-[11px] text-gray-700 space-y-1">
+                    <div className="font-extrabold text-emerald-950">
+                      Resumo da cobrança ({preview.plan.name}):
+                    </div>
+                    <p>
+                      • <strong>7 dias grátis</strong> a partir de hoje (até {afterTrial.toLocaleDateString('pt-BR')}), válido apenas para o primeiro cadastro por CPF, CNPJ e e-mail.
+                    </p>
+                    <p>
+                      • Após os 7 dias, será gerado o pagamento proporcional referente aos <strong>{preview.remainingDays} dias restantes</strong> do mês corrente (<strong>R$ {preview.amountToPay.toFixed(2).replace('.', ',')}</strong>) para liberar o uso até o fim do mês. Nos meses seguintes, a mensalidade integral vence no dia 01.
+                    </p>
+                  </div>
+                )
+              })()}
             </div>
 
             <button

@@ -126,12 +126,18 @@ export async function GET(req: Request) {
 
     const planRules = resolvePlanRules(subscription?.plan_name || matchedDbPlan?.name || 'Basic', matchedDbPlan)
 
-    const todayStr = new Date().toISOString().split('T')[0]
-    const overdueInvoice = (invoices || []).filter((i: any) => i.status === 'open').find((inv: any) => {
-      if (!inv.due_date) return false
-      const graceEnd = addDaysStr(inv.due_date, 5)
-      return todayStr > graceEnd
-    })
+    const brNowDate = new Date(Date.now() - 3 * 60 * 60 * 1000)
+    const todayStr = brNowDate.toISOString().split('T')[0]
+    const inActiveTrial = store?.trial_ends_at ? new Date() < new Date(store.trial_ends_at) : false
+
+    const overdueInvoice = inActiveTrial
+      ? null
+      : (invoices || [])
+          .filter((i: any) => i.status === 'open')
+          .find((inv: any) => {
+            if (!inv.due_date) return false
+            return todayStr > inv.due_date
+          })
 
     let isBlocked = false
     let blockReason = ''
@@ -144,7 +150,7 @@ export async function GET(req: Request) {
       blockReason = 'Assinatura cancelada. Regularize sua situação para reativar o painel.'
     } else if (overdueInvoice) {
       isBlocked = true
-      blockReason = `Mensalidade referente a ${overdueInvoice.reference_month} vencida há mais de 5 dias.`
+      blockReason = `Seu período de teste/mensalidade referente a ${overdueInvoice.reference_month} venceu em ${overdueInvoice.due_date.split('-').reverse().join('/')}. Realize o pagamento proporcional/mensal para liberar o sistema.`
     }
 
     return NextResponse.json({
