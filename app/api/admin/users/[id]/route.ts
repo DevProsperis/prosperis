@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminRequest } from '../../../../../lib/supabaseAdmin'
-import { buildYearScheduleForUser } from '../../../../../lib/billing'
+import { buildYearScheduleForUser, sanitizeDigits } from '../../../../../lib/billing'
 import { resolvePlanRules } from '../../../../../lib/plansConfig'
 
 export const dynamic = 'force-dynamic'
@@ -188,19 +188,19 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       let storeId = store?.id || currentProfile?.store_id || existingStore?.id || null
 
       if (store && (store.name || storeId)) {
-        const cleanCnpj = (store.cnpj || '').trim() || `ISENTO-${userId.slice(0, 8)}`
+        const cleanCnpj = sanitizeDigits(store.cnpj || '') || `ISENTO-${userId.slice(0, 8)}`
         const storePayload = {
           user_id: userId,
           name: store.name || 'Loja Sem Nome',
           cnpj: cleanCnpj,
-          phone_whatsapp: store.phone_whatsapp || '',
+          phone_whatsapp: sanitizeDigits(store.phone_whatsapp || ''),
           zip_code: store.zip_code || '',
           street: store.street || '',
           street_number: store.street_number || '',
           neighborhood: store.neighborhood || '',
           city: store.city || '',
           state_uf: store.state_uf || '',
-          due_day: Number(store.due_day || 10),
+          due_day: Number(store.due_day || 1),
           notes: store.notes || '',
         }
 
@@ -234,8 +234,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           store_id: storeId,
           full_name,
           email,
-          cpf: cpf || '',
-          phone: phone || '',
+          cpf: sanitizeDigits(cpf || ''),
+          phone: sanitizeDigits(phone || ''),
           notes: notes || '',
           role: role || 'admin',
           status: status || 'active',

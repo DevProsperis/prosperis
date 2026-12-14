@@ -84,6 +84,9 @@ export async function POST(req: Request) {
     if (!message) {
       return NextResponse.json({ error: 'Mensagem vazia' }, { status: 400 })
     }
+    if (message.length > 2000) {
+      return NextResponse.json({ error: 'Mensagem muito longa (máximo de 2.000 caracteres).' }, { status: 400 })
+    }
 
     const billingCheck = await checkStoreBillingBlock(ctx.storeId)
     if (billingCheck.blocked) {

@@ -217,7 +217,7 @@ export async function POST(req: Request) {
         .eq('id', currentCycleInvoice.id)
     } else {
       // Gera a fatura referente ao mês atual utilizado, com vencimento no mês seguinte
-      const dueDay = Math.min(28, Math.max(1, Number(store.due_day || 10)))
+      const dueDay = Math.min(28, Math.max(1, Number(store.due_day || 1)))
       const nextDueDate = `${br.nextRefMonth}-${String(dueDay).padStart(2, '0')}`
 
       await admin.from('payment_transactions').insert([

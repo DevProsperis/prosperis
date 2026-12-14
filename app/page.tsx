@@ -879,7 +879,7 @@ export default function Home() {
   const items = prediction?.items || []
   const criticalCount = prediction?.immediateBuy.length || 0
 
-  const todayStr = new Date().toISOString().split('T')[0]
+  const todayStr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().split('T')[0]
   const releasedInvoices = openInvoices.filter((inv: any) => inv?.due_date && todayStr >= String(inv.due_date).split('T')[0])
   const nextInvoice = releasedInvoices.length > 0 ? releasedInvoices[0] : null
   const graceLimitStr = nextInvoice?.due_date ? String(nextInvoice.due_date).split('T')[0] : ''

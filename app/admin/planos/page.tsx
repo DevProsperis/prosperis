@@ -64,6 +64,11 @@ export default function AdminPlanosPagamentosPage() {
 
   const handleSaveMercadoPago = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!mpToken.trim() && mpConnected) {
+      if (!confirm('O campo do Access Token está vazio. Deseja realmente REMOVER a integração do Mercado Pago?')) {
+        return
+      }
+    }
     setSaving(true)
     const res = await fetch('/api/admin/plans', {
       method: 'POST',

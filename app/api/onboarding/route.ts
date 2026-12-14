@@ -168,7 +168,7 @@ export async function POST(req: Request) {
 
     // Registra permanentemente no histórico de trials para impedir segundo teste gratuito
     if (eligibleForTrial && trialEndsAtIso) {
-      await admin.from('trial_history').insert([
+      const trialRows = [
         {
           cpf_cnpj: cleanCnpj,
           email: normalizedEmail,
@@ -176,7 +176,17 @@ export async function POST(req: Request) {
           trial_started_at: nowIso,
           trial_ended_at: trialEndsAtIso,
         },
-      ])
+      ]
+      if (cleanCpf && cleanCpf !== cleanCnpj) {
+        trialRows.push({
+          cpf_cnpj: cleanCpf,
+          email: normalizedEmail,
+          first_store_id: newStore.id,
+          trial_started_at: nowIso,
+          trial_ended_at: trialEndsAtIso,
+        })
+      }
+      await admin.from('trial_history').insert(trialRows)
     }
 
     const { data: createdSub } = await admin

@@ -140,7 +140,7 @@ export default function PagamentosPage() {
     )
   }
 
-  const todayStr = new Date().toISOString().split('T')[0]
+  const todayStr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().split('T')[0]
   const openInvoices = invoices.filter((i) => i.status === 'open')
   const releasedInvoices = openInvoices.filter((i) => i.due_date && todayStr >= String(i.due_date).split('T')[0])
   const upcomingInvoices = openInvoices.filter((i) => !i.due_date || todayStr < String(i.due_date).split('T')[0])

@@ -94,7 +94,9 @@ export async function POST(req: Request) {
 
       if (mpCheckRes.ok) {
         const mpPayment = await mpCheckRes.json()
-        if (mpPayment.status === 'approved') {
+        const paidAmt = Number(mpPayment.transaction_amount || 0)
+        const expectedAmt = Number(invoice.amount || 0)
+        if (mpPayment.status === 'approved' && paidAmt + 0.01 >= expectedAmt) {
           await markInvoiceAsPaid(admin, invoice, 'Pix (Mercado Pago)')
           return NextResponse.json({ paid: true })
         }
@@ -102,6 +104,14 @@ export async function POST(req: Request) {
       }
 
       return NextResponse.json({ paid: false, status: 'pending' })
+    }
+
+    // Impede gerar Pix para fatura já paga, isenta ou zerada
+    if (invoice.status === 'paid') {
+      return NextResponse.json({ alreadyPaid: true })
+    }
+    if (invoice.status === 'waived' || Number(invoice.amount || 0) <= 0) {
+      return NextResponse.json({ error: 'Esta fatura está isenta ou não possui valor a pagar.' }, { status: 400 })
     }
 
     // Gerar ou recuperar QR Code Pix
@@ -114,7 +124,8 @@ export async function POST(req: Request) {
         })
         if (checkRes.ok) {
           const existingMp = await checkRes.json()
-          if (existingMp.status === 'approved') {
+          const existingPaidAmt = Number(existingMp.transaction_amount || 0)
+          if (existingMp.status === 'approved' && existingPaidAmt + 0.01 >= Number(invoice.amount || 0)) {
             await markInvoiceAsPaid(admin, invoice, 'Pix (Mercado Pago)')
             return NextResponse.json({ alreadyPaid: true })
           }

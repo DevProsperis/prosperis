@@ -12,15 +12,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const verifyPass = async (passToTest: string) => {
+  const verifyPass = async (passToTest: string): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const res = await fetch(`/api/admin/overview?t=${Date.now()}`, {
+      const res = await fetch('/api/admin/auth', {
+        method: 'POST',
         cache: 'no-store',
-        headers: { 'x-admin-password': passToTest },
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passToTest }),
       })
-      return res.ok
+      if (res.ok) return { ok: true }
+      const json = await res.json().catch(() => ({}))
+      return { ok: false, error: json.error || 'Senha mestra incorreta.' }
     } catch {
-      return false
+      return { ok: false, error: 'Erro de conexão com o servidor.' }
     }
   }
 
@@ -30,8 +34,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       setChecking(false)
       return
     }
-    verifyPass(saved).then((ok) => {
-      if (ok) setAuthorized(true)
+    verifyPass(saved).then((res) => {
+      if (res.ok) setAuthorized(true)
       else sessionStorage.removeItem('prosperis_admin_pass')
       setChecking(false)
     })
@@ -41,12 +45,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     e.preventDefault()
     setSubmitting(true)
     setError('')
-    const ok = await verifyPass(password)
-    if (ok) {
+    const res = await verifyPass(password)
+    if (res.ok) {
       sessionStorage.setItem('prosperis_admin_pass', password)
       setAuthorized(true)
     } else {
-      setError('Senha mestra incorreta.')
+      setError(res.error || 'Senha mestra incorreta.')
     }
     setSubmitting(false)
   }
