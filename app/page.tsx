@@ -377,7 +377,7 @@ export default function Home() {
     const footer = [
       `----------------------------------`,
       `Total de itens: *${poItems.length} SKUs* | Volume total: *${totalUnits} unidades*`,
-      `Gerado via Prosperis`,
+      `Gerado via Prosperis (${(process.env.NEXT_PUBLIC_SITE_URL || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/$/, '')}) | Contato: dev.prosperis@gmail.com`,
     ].join('\n')
 
     return `${header}\n${lines.join('\n')}\n${footer}`
@@ -403,6 +403,11 @@ export default function Home() {
       </tr>
     `).join('')
 
+    const officialSiteUrl = (
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      (typeof window !== 'undefined' ? window.location.origin : 'https://prosperis.vercel.app')
+    ).replace(/\/$/, '')
+
     const win = window.open('', '_blank', 'width=900,height=700')
     if (!win) return alert('Permita pop-ups no navegador para gerar o PDF da Ordem de Compra.')
 
@@ -413,10 +418,19 @@ export default function Home() {
         <meta charset="UTF-8" />
         <title>Ordem de Compra - ${store?.name || 'Prosperis'}</title>
         <style>
-          body { font-family: Arial, sans-serif; color: #111827; padding: 32px; font-size: 12px; }
+          body { font-family: Arial, sans-serif; color: #111827; padding: 32px 32px 64px 32px; font-size: 12px; position: relative; min-height: 92vh; }
+          .brand-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; padding-bottom: 10px; border-bottom: 1px solid #e5e7eb; }
+          .brand-left { display: flex; align-items: center; gap: 10px; }
+          .brand-name { font-size: 18px; font-weight: 800; color: #022c22; letter-spacing: -0.02em; }
+          .brand-tag { font-size: 10px; font-weight: 700; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 3px 8px; border-radius: 6px; }
           .header { display: flex; justify-content: space-between; border-bottom: 2px solid #065f46; padding-bottom: 14px; margin-bottom: 20px; }
           h1 { margin: 0; font-size: 20px; color: #064e3b; }
           .meta { color: #4b5563; font-size: 11px; margin-top: 4px; }
+          .footer-official { margin-top: 36px; padding-top: 12px; border-top: 1px solid #d1d5db; display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #4b5563; }
+          .footer-official strong { color: #022c22; }
+          @media print {
+            .footer-official { position: fixed; bottom: 16px; left: 32px; right: 32px; }
+          }
           table { width: 100%; border-collapse: collapse; margin-top: 12px; }
           th { background: #f3f4f6; text-align: left; padding: 8px; font-size: 10px; text-transform: uppercase; color: #374151; border-bottom: 1px solid #d1d5db; }
           .summary { margin-top: 18px; padding: 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; display: flex; justify-content: space-between; font-weight: bold; color: #064e3b; }
@@ -424,6 +438,16 @@ export default function Home() {
         </style>
       </head>
       <body>
+        <div class="brand-bar">
+          <div class="brand-left">
+            <svg width="28" height="28" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M11 16C11 10.4772 15.4772 6 21 6H26C33.732 6 40 12.268 40 20C40 22.05 39.55 24 38.75 25.75C37.2 19.6 31.8 15 25.2 15H20V35C20 39.9706 15.9706 44 11 44V16Z" fill="#047857" />
+              <path d="M11 33C11 26.9249 15.9249 22 22 22H26.5C30.6421 22 34 18.6421 34 14.5C34 11.4 32.1 8.75 29.4 7.6C35.6 9.1 40 14.7 40 21.3C40 29.032 33.732 35.3 26 35.3H20C15.0294 35.3 11 39.3294 11 44V33Z" fill="#D97706" />
+            </svg>
+            <span class="brand-name">Prosperis</span>
+          </div>
+          <span class="brand-tag">Inteligência Preditiva de Estoque</span>
+        </div>
         <div class="header">
           <div>
             <h1>ORDEM DE COMPRA / REPOSIÇÃO</h1>
@@ -452,6 +476,10 @@ export default function Home() {
         <div class="summary">
           <span>Total de SKUs no pedido: ${poItems.length} itens</span>
           <span>Volume total sugerido: ${totalUnits} unidades</span>
+        </div>
+        <div class="footer-official">
+          <span>Documento gerado por <strong>Prosperis</strong> — Acesse: <strong>${officialSiteUrl}</strong></span>
+          <span>Contato: <strong>dev.prosperis@gmail.com</strong></span>
         </div>
         <script>window.onload = function() { window.print(); };</script>
       </body>

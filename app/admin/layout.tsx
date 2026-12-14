@@ -1,3 +1,4 @@
+import { ProsperisLogo } from '../../components/ProsperisLogo'
 'use client'
 
 import { useEffect, useState } from 'react'
@@ -127,7 +128,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-base font-extrabold text-gray-900">Prosperis</span>
+                <ProsperisLogo size="sm" />
                 <span className="text-[10px] font-extrabold uppercase tracking-wider bg-blue-950 text-white px-2 py-0.5 rounded-md">
                   Central Admin
                 </span>
