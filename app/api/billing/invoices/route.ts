@@ -29,7 +29,7 @@ export async function GET(req: Request) {
 
     const { data: pixSettings } = await admin
       .from('system_settings')
-      .select('*')
+      .select('pix_key, pix_key_type, pix_receiver_name, pix_receiver_city, pix_bank_name')
       .eq('id', 'default')
       .maybeSingle()
 

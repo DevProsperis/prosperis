@@ -21,7 +21,7 @@ export async function GET(req: Request) {
       { count: simulationsCount },
       { data: profiles },
     ] = await Promise.all([
-      admin.auth.admin.listUsers(),
+      admin.auth.admin.listUsers({ perPage: 1000 }),
       admin.from('stores').select('*').order('created_at', { ascending: false }),
       admin.from('subscriptions').select('*'),
       admin.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(20),

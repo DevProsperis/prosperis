@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '../../../lib/supabaseAdmin'
 import { resolvePlanRules } from '../../../lib/plansConfig'
+import { isValidCNPJ, isValidCPF, sanitizeDigits } from '../../../lib/billing'
 
 export const dynamic = 'force-dynamic'
 
@@ -194,6 +195,29 @@ export async function PATCH(req: Request) {
     const body = await req.json()
     const { full_name, cpf, phone, store } = body
 
+    const cleanCpf = sanitizeDigits(cpf || '')
+    const cleanCnpj = sanitizeDigits(store?.cnpj || '')
+    const cleanPhone = sanitizeDigits(phone || '')
+
+    if (cleanCpf && !isValidCPF(cleanCpf)) {
+      return NextResponse.json({ error: 'CPF inválido. Verifique os 11 dígitos.' }, { status: 400 })
+    }
+    if (store?.id && cleanCnpj && !isValidCNPJ(cleanCnpj)) {
+      return NextResponse.json({ error: 'CNPJ inválido. Verifique os 14 dígitos.' }, { status: 400 })
+    }
+    if (cleanCpf) {
+      const { data: dupCpf } = await admin
+        .from('profiles')
+        .select('id')
+        .eq('cpf', cleanCpf)
+        .neq('id', user.id)
+        .limit(1)
+        .maybeSingle()
+      if (dupCpf) {
+        return NextResponse.json({ error: 'Este CPF já está vinculado a outra conta.' }, { status: 400 })
+      }
+    }
+
     await admin.auth.admin.updateUserById(user.id, {
       user_metadata: { full_name },
     })
@@ -203,8 +227,8 @@ export async function PATCH(req: Request) {
         .from('stores')
         .update({
           name: store.name,
-          cnpj: store.cnpj,
-          phone_whatsapp: store.phone_whatsapp || '',
+          cnpj: cleanCnpj || store.cnpj,
+          phone_whatsapp: sanitizeDigits(store.phone_whatsapp || ''),
           zip_code: store.zip_code || '',
           street: store.street || '',
           street_number: store.street_number || '',
@@ -229,8 +253,8 @@ export async function PATCH(req: Request) {
         store_id: store?.id || null,
         full_name,
         email: user.email,
-        cpf: cpf || '',
-        phone: phone || '',
+        cpf: cleanCpf || '',
+        phone: cleanPhone || '',
         last_seen_at: new Date().toISOString(),
       },
     ])

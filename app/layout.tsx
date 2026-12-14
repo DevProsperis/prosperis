@@ -32,7 +32,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       'Sistema de gestão preditiva de estoque, análise quinzenal de vendas, controle de validade e recomendação automática de compras.',
     offers: {
       '@type': 'Offer',
-      price: '97.00',
+      price: '49.90',
       priceCurrency: 'BRL',
     },
   }

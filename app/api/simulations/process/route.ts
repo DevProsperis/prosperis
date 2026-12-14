@@ -105,10 +105,14 @@ export async function POST(req: Request) {
     } else {
       const { data: existingSim } = await admin
         .from('inventory_simulations')
-        .select('title')
+        .select('id, title')
         .eq('id', targetSimId)
+        .eq('store_id', storeId)
         .maybeSingle()
-      if (existingSim?.title) targetSimTitle = existingSim.title
+      if (!existingSim) {
+        return NextResponse.json({ error: 'Simulação não encontrada ou não pertence à sua loja.' }, { status: 403 })
+      }
+      if (existingSim.title) targetSimTitle = existingSim.title
     }
 
     // Limpa resíduos anteriores da loja usando service_role
@@ -175,6 +179,7 @@ export async function POST(req: Request) {
         },
       })
       .eq('id', targetSimId)
+      .eq('store_id', storeId)
 
     if (updErr) {
       return NextResponse.json({ error: updErr.message }, { status: 500 })

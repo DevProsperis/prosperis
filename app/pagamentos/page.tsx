@@ -173,7 +173,7 @@ export default function PagamentosPage() {
 
         {/* Mensalidades Liberadas para Pagamento (a partir do dia 10) */}
         {releasedInvoices.map((inv) => {
-          const graceLimitStr = addDaysToDateStr(inv.due_date, 5)
+          const graceLimitStr = String(inv.due_date).split('T')[0]
           const isPastGrace = todayStr > graceLimitStr
           return (
             <div
@@ -236,7 +236,7 @@ export default function PagamentosPage() {
                       Referência {formatMonthBR(inv.reference_month)} • {inv.plan_name}
                     </div>
                     <div className="text-[11px] text-gray-500 mt-0.5">
-                      Liberação para pagamento em: <strong className="text-gray-800">{formatDateBR(inv.due_date)}</strong> (carência até {formatDateBR(addDaysToDateStr(inv.due_date, 5))})
+                      Liberação para pagamento em: <strong className="text-gray-800">{formatDateBR(inv.due_date)}</strong>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -286,7 +286,7 @@ export default function PagamentosPage() {
                               Pago {inv.paid_at ? `em ${formatDateBR(inv.paid_at)}` : ''}
                             </span>
                           )}
-                          {inv.status === 'exempt' && (
+                          {(inv.status === 'waived' || inv.status === 'exempt') && (
                             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-700">
                               Isento (Período Gratuito)
                             </span>

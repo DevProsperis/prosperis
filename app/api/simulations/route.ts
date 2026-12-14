@@ -1,6 +1,7 @@
 import { checkStoreBillingBlock } from '../../../lib/billingGuard'
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '../../../lib/supabaseAdmin'
+import { resolvePlanRules } from '../../../lib/plansConfig'
 
 export const dynamic = 'force-dynamic'
 
@@ -68,12 +69,29 @@ export async function POST(req: Request) {
   try {
     const ctx = await resolveUserStore(req)
     if ('error' in ctx) return NextResponse.json({ error: ctx.error }, { status: ctx.status })
-    const { admin, store } = ctx
+    const { admin, user, store } = ctx
 
     const body = await req.json()
     const title = (body.title || '').trim()
     if (!title) {
       return NextResponse.json({ error: 'Informe um nome para a simulação.' }, { status: 400 })
+    }
+
+    // Valida cota mensal do plano antes de criar simulação
+    const brNow = new Date(Date.now() - 3 * 60 * 60 * 1000)
+    const monthStartIso = new Date(Date.UTC(brNow.getUTCFullYear(), brNow.getUTCMonth(), 1, 3, 0, 0)).toISOString()
+    const [{ data: subscription }, { count: activeMonthSims }, { count: loggedMonthSims }] = await Promise.all([
+      admin.from('subscriptions').select('plan_name').eq('store_id', store.id).maybeSingle(),
+      admin.from('inventory_simulations').select('*', { count: 'exact', head: true }).eq('store_id', store.id).gte('created_at', monthStartIso),
+      admin.from('usage_logs').select('*', { count: 'exact', head: true }).eq('store_id', store.id).eq('action_type', 'create_simulation').gte('created_at', monthStartIso),
+    ])
+    const planRules = resolvePlanRules(subscription?.plan_name || 'Basic')
+    const monthUsed = Math.max(activeMonthSims || 0, loggedMonthSims || 0)
+    if (!planRules.isUnlimitedSimulations && monthUsed >= planRules.max_simulations) {
+      return NextResponse.json(
+        { error: `Limite mensal de ${planRules.max_simulations} simulações do plano ${planRules.name} atingido.` },
+        { status: 403 }
+      )
     }
 
     const { data: simulation, error } = await admin
@@ -89,6 +107,13 @@ export async function POST(req: Request) {
       .single()
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+
+    await admin.from('usage_logs').insert([{
+      store_id: store.id,
+      user_id: user.id,
+      action_type: 'create_simulation',
+      details: `Simulação "${title}" criada.`,
+    }])
 
     return NextResponse.json({ simulation })
   } catch (err: any) {

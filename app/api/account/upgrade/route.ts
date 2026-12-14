@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '../../../../lib/supabaseAdmin'
 import { resolvePlanRules } from '../../../../lib/plansConfig'
+import { checkStoreBillingBlock } from '../../../../lib/billingGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,6 +45,11 @@ export async function POST(req: Request) {
     const store = (userStores || []).find((s: any) => s.id === profile?.store_id) || (userStores || [])[0] || null
     if (!store) {
       return NextResponse.json({ error: 'Loja não encontrada para este usuário.' }, { status: 404 })
+    }
+
+    const billingCheck = await checkStoreBillingBlock(store.id)
+    if (billingCheck.blocked) {
+      return NextResponse.json({ error: billingCheck.reason }, { status: 403 })
     }
 
     const { data: currentSub } = await admin
@@ -156,7 +162,7 @@ export async function POST(req: Request) {
           amount: newRules.price,
           scheduled_plan_name: null,
           scheduled_effective_at: null,
-          status: currentSub.status === 'canceled' ? 'active' : (currentSub.status || 'active'),
+          status: currentSub.status || 'active',
           payment_method: currentSub.payment_method || 'Pix',
           updated_at: nowIso,
         })

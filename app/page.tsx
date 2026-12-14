@@ -32,6 +32,15 @@ function formatMonthBR(refMonth: string): string {
   return `${m}/${y}`
 }
 
+function esc(v: any): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 export default function Home() {
   const [user, setUser] = useState<any>(null)
   const [accessToken, setAccessToken] = useState<string>('')
@@ -370,9 +379,8 @@ export default function Home() {
     const lines = poItems.map((it: any, idx: number) => {
       const tag = /cr[ií]tico/i.test(it.riskStatus) ? '🔴' : '🟡'
       const stockInfo = poShowStock ? ` (Estoque atual: ${it.current_stock} un)` : ''
-      return `${idx + 1}. ${tag} *${it.name}* (SKU: ${it.sku})\n   Pedir: *+${it.suggestedOrder} un*${stockInfo}`
+      return `${idx + 1}. ${tag} *${esc(it.name)}* (SKU: ${it.sku})\n   Pedir: *+${it.suggestedOrder} un*${stockInfo}`
     })
-
     const totalUnits = poItems.reduce((acc: number, it: any) => acc + Number(it.suggestedOrder || 0), 0)
     const footer = [
       `----------------------------------`,
@@ -394,8 +402,8 @@ export default function Home() {
     const rowsHtml = poItems.map((it: any, idx: number) => `
       <tr>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${idx + 1}</td>
-        <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-family:monospace;">${it.sku || '-'}</td>
-        <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-weight:600;">${it.name}</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-family:monospace;">${esc(it.sku || '-')}</td>
+        <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-weight:600;">${esc(it.name)}</td>
         ${poShowStock ? `<td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.current_stock} un</td>` : ''}
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.daysToRuptureDisplay}d</td>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.recommendedOrderDateStr}</td>
@@ -416,7 +424,7 @@ export default function Home() {
       <html lang="pt-BR">
       <head>
         <meta charset="UTF-8" />
-        <title>Ordem de Compra - ${store?.name || 'Prosperis'}</title>
+        <title>Ordem de Compra - ${esc(store?.name || 'Prosperis')}</title>
         <style>
           body { font-family: Arial, sans-serif; color: #111827; padding: 32px 32px 64px 32px; font-size: 12px; position: relative; min-height: 92vh; }
           .brand-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; padding-bottom: 10px; border-bottom: 1px solid #e5e7eb; }
@@ -451,8 +459,8 @@ export default function Home() {
         <div class="header">
           <div>
             <h1>ORDEM DE COMPRA / REPOSIÇÃO</h1>
-            <div class="meta"><strong>${store?.name || 'Estabelecimento'}</strong> ${store?.cnpj ? `• CNPJ: ${store.cnpj}` : ''} ${store?.city ? `• ${store.city}` : ''}</div>
-            ${activeSim?.title ? `<div class="meta">Análise de referência: ${activeSim.title}</div>` : ''}
+            <div class="meta"><strong>${esc(store?.name || 'Estabelecimento')}</strong> ${store?.cnpj ? `• CNPJ: ${store.cnpj}` : ''} ${store?.city ? `• ${store.city}` : ''}</div>
+            ${activeSim?.title ? `<div class="meta">Análise de referência: ${esc(activeSim.title)}</div>` : ''}
           </div>
           <div style="text-align:right;">
             <div><strong>Emissão:</strong> ${todayBr}</div>
@@ -874,7 +882,7 @@ export default function Home() {
   const todayStr = new Date().toISOString().split('T')[0]
   const releasedInvoices = openInvoices.filter((inv: any) => inv?.due_date && todayStr >= String(inv.due_date).split('T')[0])
   const nextInvoice = releasedInvoices.length > 0 ? releasedInvoices[0] : null
-  const graceLimitStr = nextInvoice?.due_date ? addDaysToDateStr(nextInvoice.due_date, 5) : ''
+  const graceLimitStr = nextInvoice?.due_date ? String(nextInvoice.due_date).split('T')[0] : ''
   const isPastGrace = Boolean(graceLimitStr && todayStr > graceLimitStr)
   const effectiveBlocked = Boolean(isBlocked || isPastGrace)
 
@@ -1488,7 +1496,7 @@ export default function Home() {
                 <div>
                   Pagável até:{' '}
                   <span className="font-bold">
-                    {formatDateBR(addDaysToDateStr(selectedInvoiceForPix.due_date, 5))}
+                    {formatDateBR(selectedInvoiceForPix.due_date)}
                   </span>
                 </div>
               </div>

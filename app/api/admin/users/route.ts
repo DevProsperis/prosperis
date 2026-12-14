@@ -18,7 +18,7 @@ export async function GET(req: Request) {
       { data: products },
       { data: simulations },
     ] = await Promise.all([
-      admin.auth.admin.listUsers(),
+      admin.auth.admin.listUsers({ perPage: 1000 }),
       admin.from('stores').select('*').order('created_at', { ascending: false }),
       admin.from('subscriptions').select('*'),
       admin.from('profiles').select('*'),
@@ -151,7 +151,7 @@ export async function POST(req: Request) {
         createdAtIso: userCreatedAt,
         targetYear: createdParts.year,
         monthlyPrice,
-        dueDay: 10,
+        dueDay: 1,
       })
 
       if (schedule.items.length > 0) {

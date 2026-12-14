@@ -26,7 +26,7 @@ export async function GET(req: Request) {
       admin.from('payment_transactions').select('*').order('due_date', { ascending: false }),
       admin.from('stores').select('id, name, cnpj, user_id'),
       admin.from('profiles').select('id, store_id, full_name, email'),
-      admin.auth.admin.listUsers(),
+      admin.auth.admin.listUsers({ perPage: 1000 }),
     ])
 
     if (payErr) {
