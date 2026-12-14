@@ -10,10 +10,8 @@ interface LandingPageProps {
 }
 
 const CAROUSEL_IMAGES = [
-  'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=1200&q=80',
-  'https://images.unsplash.com/photo-1556740758-90de374c12ad?auto=format&fit=crop&w=1200&q=80',
-  'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1200&q=80',
-  'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&w=1200&q=80',
+  "/carousel/1.jpeg",
+  "/carousel/2.jpeg"
 ]
 
 interface ChatMessage {
