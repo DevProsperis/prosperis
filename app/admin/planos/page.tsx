@@ -44,9 +44,8 @@ export default function AdminPlanosPagamentosPage() {
       setSubscriptions(json.subscriptions || [])
       setPayments(json.payments || [])
       if (json.pix) {
-        const savedToken = json.pix.mp_access_token || ''
-        setMpToken(savedToken)
-        setMpConnected(Boolean(savedToken))
+        setMpToken('')
+        setMpConnected(Boolean(json.pix.mp_connected || json.pix.mp_access_token))
         setPixForm({
           pix_key_type: json.pix.pix_key_type || 'E-mail',
           pix_key: json.pix.pix_key || '',

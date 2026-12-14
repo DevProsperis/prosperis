@@ -37,12 +37,13 @@ export async function GET(req: Request) {
       plans: plans || [],
       subscriptions: enrichedSubs,
       payments: enrichedPayments,
-      pix: pixSettings || {
-        pix_key: 'dev.prosperis@gmail.com',
-        pix_key_type: 'E-mail',
-        pix_receiver_name: 'PROSPERIS TECNOLOGIA',
-        pix_receiver_city: 'CACHOEIRA DO SUL',
-        pix_bank_name: 'Mercado Pago',
+      pix: {
+        pix_key: pixSettings?.pix_key || 'dev.prosperis@gmail.com',
+        pix_key_type: pixSettings?.pix_key_type || 'E-mail',
+        pix_receiver_name: pixSettings?.pix_receiver_name || 'PROSPERIS TECNOLOGIA',
+        pix_receiver_city: pixSettings?.pix_receiver_city || 'CACHOEIRA DO SUL',
+        pix_bank_name: pixSettings?.pix_bank_name || 'Mercado Pago',
+        mp_connected: Boolean(pixSettings?.mp_access_token),
         mp_access_token: '',
       },
     })

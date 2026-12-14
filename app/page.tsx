@@ -379,7 +379,7 @@ export default function Home() {
     const lines = poItems.map((it: any, idx: number) => {
       const tag = /cr[ií]tico/i.test(it.riskStatus) ? '🔴' : '🟡'
       const stockInfo = poShowStock ? ` (Estoque atual: ${it.current_stock} un)` : ''
-      return `${idx + 1}. ${tag} *${esc(it.name)}* (SKU: ${it.sku})\n   Pedir: *+${it.suggestedOrder} un*${stockInfo}`
+      return `${idx + 1}.${tag} *${it.name}* (SKU:${it.sku})\n   Pedir: *+${it.suggestedOrder} un*${stockInfo}`
     })
     const totalUnits = poItems.reduce((acc: number, it: any) => acc + Number(it.suggestedOrder || 0), 0)
     const footer = [
@@ -459,7 +459,7 @@ export default function Home() {
         <div class="header">
           <div>
             <h1>ORDEM DE COMPRA / REPOSIÇÃO</h1>
-            <div class="meta"><strong>${esc(store?.name || 'Estabelecimento')}</strong> ${store?.cnpj ? `• CNPJ: ${store.cnpj}` : ''} ${store?.city ? `• ${store.city}` : ''}</div>
+            <div class="meta"><strong>${esc(store?.name || 'Estabelecimento')}</strong> ${store?.cnpj ? `• CNPJ: ${esc(store.cnpj)}` : ''} ${store?.city ? `• ${esc(store.city)}` : ''}</div>
             ${activeSim?.title ? `<div class="meta">Análise de referência: ${esc(activeSim.title)}</div>` : ''}
           </div>
           <div style="text-align:right;">

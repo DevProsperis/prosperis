@@ -40,6 +40,9 @@ export async function POST(req: Request) {
     if (stockData.length === 0 && salesData.length === 0) {
       return NextResponse.json({ error: 'Carregue pelo menos um ficheiro de estoque ou vendas.' }, { status: 400 })
     }
+    if (stockData.length + salesData.length > 15000) {
+      return NextResponse.json({ error: 'Limite máximo de 15.000 linhas por importação excedido.' }, { status: 413 })
+    }
 
     // Verifica plano e limites
     const now = new Date()

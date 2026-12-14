@@ -136,7 +136,7 @@ export async function POST(req: Request) {
       const firstName = nameParts[0] || 'Cliente'
       const lastName = nameParts.slice(1).join(' ') || 'Prosperis'
 
-      const origin = req.headers.get('origin') || ''
+      const origin = (process.env.NEXT_PUBLIC_SITE_URL || '').trim().replace(/\/$/, '')
       const isPublicHttps = origin.startsWith('https://') && !origin.includes('localhost')
 
       const mpPayload: any = {
