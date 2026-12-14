@@ -514,6 +514,17 @@ export function LandingPage({ onGoogleLogin, authLoading = false, authError = ''
           </button>
         )}
       </div>
+      {/* Rodapé discreto */}
+      <footer className="max-w-6xl mx-auto px-6 mt-12 pt-5 pb-6 border-t border-gray-200/70 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-gray-400">
+        <span>© {new Date().getFullYear()} Prosperis • Inteligência Preditiva de Estoque</span>
+        <a
+          href="/admin"
+          className="text-gray-400 hover:text-gray-600 transition underline-offset-2 hover:underline"
+        >
+          Acesso Administrativo
+        </a>
+      </footer>
+
     </div>
   )
 }
