@@ -305,7 +305,7 @@ export default function Home() {
     }
   }
 
-  const fetchInventory = async (storeId: string, simId: string, currentLeadTime: number) => {
+  const fetchInventory = async (storeId: string, simId: string, currentLeadTime: number, currentFreqDays: number = purchaseFrequencyDays) => {
     let simQuery = supabase
       .from('inventory_simulations')
       .select('*')
